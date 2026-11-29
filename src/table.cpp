@@ -683,6 +683,199 @@ void Table::notifyColumnUpdated(size_t colIdx) {
     for (const auto& nm : affectedSpatial) rebuildSpatialIndex(nm);
 }
 
+bool Table::restoreRow(RowLoc loc, std::span<const ScalarValue> values) {
+    if (loc.rowIdx >= kChunkRows) return false;
+    while (chunks_.size() <= loc.chunkIdx) {
+        TableChunk ch;
+        ch.chunkId = nextChunkId_++;
+        ch.dirtyVersion = version_;
+        ch.columns.reserve(schema_.size());
+        for (const auto& def : schema_.columns) {
+            ch.columns.push_back(ColumnChunk::create(def.type));
+        }
+        chunks_.push_back(std::move(ch));
+        ++structureVersion_;
+    }
+    ensureChunkUnique(loc.chunkIdx);
+    TableChunk& ch = chunks_[loc.chunkIdx];
+    if (ch.rowCount <= loc.rowIdx) {
+        ch.rowCount = loc.rowIdx + 1;
+    }
+    const bool wasAlive = ch.isAlive(loc.rowIdx);
+    if (!wasAlive) {
+        ch.setAlive(loc.rowIdx, true);
+        ++totalAliveRows_;
+        ++structureVersion_;
+    }
+    ++version_;
+    ch.dirtyVersion = version_;
+
+    if (wasAlive) {
+        for (const auto& kv : spatialIndexes_) {
+            if (!kv.second) continue;
+            double ox = 0.0, oy = 0.0, oz = 0.0;
+            if (readSpatialCoords(ch, *kv.second, loc.rowIdx, ox, oy, oz)) {
+                mutableSpatialIndex(kv.first)->erase(ox, oy, oz, loc);
+            }
+        }
+    }
+
+    const size_t nCols = schema_.size();
+    for (size_t c = 0; c < nCols; ++c) {
+        auto& colPtr = ch.mutableColumn(c);
+        if (wasAlive && !colPtr->isNull(loc.rowIdx)) {
+            if (auto it = indexes_.find(c); it != indexes_.end() && it->second) {
+                mutableIndex(c)->erase(HashIndex::cellKey(*colPtr, loc.rowIdx), loc);
+            }
+            if (auto rit = rangeIndexes_.find(c); rit != rangeIndexes_.end() && rit->second) {
+                mutableRangeIndex(c)->erase(*colPtr, loc.rowIdx, loc, dict_.get());
+            }
+        }
+        if (c < values.size() && !values[c].isNull) {
+            colPtr->setNull(loc.rowIdx, false);
+            colPtr->writeCell(loc.rowIdx, values[c], dict_.get());
+            if (auto it = indexes_.find(c); it != indexes_.end() && it->second) {
+                mutableIndex(c)->insert(HashIndex::cellKey(*colPtr, loc.rowIdx), loc);
+            }
+            if (auto rit = rangeIndexes_.find(c); rit != rangeIndexes_.end() && rit->second) {
+                mutableRangeIndex(c)->insert(*colPtr, loc.rowIdx, loc, dict_.get());
+            }
+        } else {
+            colPtr->setNull(loc.rowIdx, true);
+        }
+    }
+    for (const auto& kv : spatialIndexes_) {
+        if (!kv.second) continue;
+        double x = 0.0, y = 0.0, z = 0.0;
+        if (readSpatialCoords(ch, *kv.second, loc.rowIdx, x, y, z)) {
+            mutableSpatialIndex(kv.first)->insert(x, y, z, loc);
+        }
+    }
+    return true;
+}
+
+bool Table::appendChunkDirect(TableChunk&& chunk, std::string* outError) {
+    if (chunk.columns.size() != schema_.size()) {
+        if (outError) *outError = "chunk column count does not match table schema";
+        return false;
+    }
+    if (chunk.rowCount > kChunkRows) {
+        if (outError) *outError = "chunk rowCount exceeds kChunkRows";
+        return false;
+    }
+    for (size_t c = 0; c < schema_.size(); ++c) {
+        if (!chunk.columns[c] || chunk.columns[c]->type() != schema_.columns[c].type) {
+            if (outError) *outError = "chunk column type mismatch";
+            return false;
+        }
+    }
+    ++version_;
+    ++structureVersion_;
+    const uint32_t chunkIdx = static_cast<uint32_t>(chunks_.size());
+    chunk.chunkId = nextChunkId_++;
+    chunk.dirtyVersion = version_;
+    totalAliveRows_ += chunk.aliveCount;
+    chunks_.push_back(std::move(chunk));
+
+    const TableChunk& ch = chunks_.back();
+    for (size_t c = 0; c < schema_.size(); ++c) {
+        if (auto it = indexes_.find(c); it != indexes_.end() && it->second) {
+            auto& idx = mutableIndex(c);
+            const ColumnChunk& colChunk = *ch.columns[c];
+            for (uint32_t r = 0; r < ch.rowCount; ++r) {
+                if (ch.isAlive(r) && !colChunk.isNull(r)) {
+                    idx->insert(HashIndex::cellKey(colChunk, r), RowLoc{chunkIdx, r});
+                }
+            }
+        }
+        if (auto rit = rangeIndexes_.find(c); rit != rangeIndexes_.end() && rit->second) {
+            auto& ridx = mutableRangeIndex(c);
+            const ColumnChunk& colChunk = *ch.columns[c];
+            for (uint32_t r = 0; r < ch.rowCount; ++r) {
+                if (ch.isAlive(r) && !colChunk.isNull(r)) {
+                    ridx->insert(colChunk, r, RowLoc{chunkIdx, r}, dict_.get());
+                }
+            }
+        }
+    }
+    for (auto& kv : spatialIndexes_) {
+        if (!kv.second) continue;
+        auto& si = mutableSpatialIndex(kv.first);
+        for (uint32_t r = 0; r < ch.rowCount; ++r) {
+            if (!ch.isAlive(r)) continue;
+            double x = 0.0, y = 0.0, z = 0.0;
+            if (readSpatialCoords(ch, *si, r, x, y, z)) {
+                si->insert(x, y, z, RowLoc{chunkIdx, r});
+            }
+        }
+    }
+    return true;
+}
+
+bool Table::appendZeroCopyChunk(uint32_t rowCount, std::span<const ZeroCopyColumnRef> cols,
+                                std::string* outError) {
+    if (rowCount > kChunkRows) {
+        if (outError) *outError = "rowCount exceeds kChunkRows";
+        return false;
+    }
+    if (cols.size() != schema_.size()) {
+        if (outError) *outError = "ZeroCopyColumnRef count does not match schema";
+        return false;
+    }
+    TableChunk ch;
+    ch.rowCount = rowCount;
+    ch.columns.reserve(cols.size());
+    for (size_t c = 0; c < cols.size(); ++c) {
+        const ColType t = schema_.columns[c].type;
+        const size_t minBytes = static_cast<size_t>(rowCount) * colTypeElemSize(t);
+        if (!cols[c].owner) {
+            if (outError) *outError = "ZeroCopyColumnRef requires non-null owner shared_ptr";
+            return false;
+        }
+        if (rowCount > 0 && (!cols[c].fixedData || cols[c].fixedBytes < minBytes)) {
+            if (outError) *outError = "ZeroCopyColumnRef fixed buffer smaller than rowCount";
+            return false;
+        }
+        ch.columns.push_back(ColumnChunk::createMapped(
+            t, cols[c].fixedData, cols[c].fixedBytes,
+            cols[c].strArena, cols[c].strArenaBytes,
+            cols[c].owner, cols[c].nullWords));
+    }
+    for (uint32_t r = 0; r < rowCount; ++r) {
+        ch.setAlive(r, true);
+    }
+    return appendChunkDirect(std::move(ch), outError);
+}
+
+size_t Table::evictOldestChunks(size_t count) {
+    if (count == 0 || chunks_.empty()) return 0;
+    const size_t nDrop = std::min(count, chunks_.size());
+    uint64_t droppedAlive = 0;
+    for (size_t i = 0; i < nDrop; ++i) {
+        droppedAlive += chunks_[i].aliveCount;
+    }
+    chunks_.erase(chunks_.begin(), chunks_.begin() + static_cast<ptrdiff_t>(nDrop));
+    totalAliveRows_ = (totalAliveRows_ >= droppedAlive) ? (totalAliveRows_ - droppedAlive) : 0;
+    ++version_;
+    ++structureVersion_;
+
+    // Rebuild secondary indexes because remaining chunk indices shifted down by nDrop.
+    for (const auto& kv : indexes_) {
+        if (kv.second) rebuildIndex(kv.first);
+    }
+    for (const auto& kv : rangeIndexes_) {
+        if (kv.second) rebuildRangeIndex(kv.first);
+    }
+    std::vector<std::string> spNames;
+    for (const auto& kv : spatialIndexes_) {
+        if (kv.second) spNames.push_back(kv.first);
+    }
+    for (const auto& nm : spNames) {
+        rebuildSpatialIndex(nm);
+    }
+    return nDrop;
+}
+
 std::shared_ptr<const TableSnapshot> Table::snapshot() const {
     auto snap = std::make_shared<TableSnapshot>();
     snap->schema = schema_;

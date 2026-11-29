@@ -48,8 +48,13 @@ set(BROTABLE_SOURCES
     src/table_ingest_parquet.cpp
     src/table_export_parquet.cpp
     src/table_reactive.cpp
+    src/table_timeline.cpp
+    src/table_graph.cpp
+    src/table_stream.cpp
+    src/table_arrow.cpp
     src/table.cpp
     src/brotable_c.cpp
+    src/brotable_c_ext.cpp
     src/query_ir.cpp
     src/query_eval.cpp
     src/query_jit_agg.cpp
@@ -57,6 +62,7 @@ set(BROTABLE_SOURCES
     src/query_jit_fuse.cpp
     src/query_jit_simd.cpp
     src/query_groupby.cpp
+    src/query_window.cpp
     src/query_materialize.cpp
     src/query_exec.cpp
 )

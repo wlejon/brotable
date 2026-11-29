@@ -3,6 +3,7 @@
 #include "brotable/query_eval.h"
 #include "brotable/query_jit.h"
 #include "brotable/query_materialize.h"
+#include "brotable/query_window.h"
 
 #include <algorithm>
 #include <cmath>
@@ -450,7 +451,7 @@ bool shouldWantDirectProject(const QueryPlan& plan, const TableSnapshot& left,
 
 }  // namespace
 
-QueryExecResult executeQuery(const TableSnapshot& left, QueryPlan plan, ExecOptions opts) {
+QueryExecResult executeQueryCore(const TableSnapshot& left, QueryPlan& plan, ExecOptions opts) {
     QueryExecResult res;
     if (!plan.bound && !bindQueryPlan(plan, left, res.error)) {
         res.ok = false;
@@ -661,6 +662,27 @@ QueryExecResult executeQuery(const TableSnapshot& left, QueryPlan plan, ExecOpti
     bool joinUsedIdx = false;
     res.table = finishPlanFromLeftMatches(plan, left, leftMatches, &joinUsedIdx, opts.useParallel);
     if (joinUsedIdx) res.usedIndex = true;
+    return res;
+}
+
+QueryExecResult executeQuery(const TableSnapshot& left, QueryPlan plan, ExecOptions opts) {
+    if (plan.windows.empty()) return executeQueryCore(left, plan, opts);
+    auto windows = std::move(plan.windows);
+    auto savedOrder = std::move(plan.orderBy);
+    auto savedExprs = plan.exprs;
+    const int64_t savedLimit = plan.limit;
+    const int64_t savedOffset = plan.offset;
+    plan.limit = -1;
+    plan.offset = 0;
+    QueryExecResult res = executeQueryCore(left, plan, opts);
+    if (res.ok && res.table) {
+        auto wSnap = res.table->snapshot();
+        auto out = detail::applyWindowStageAndTail(
+            *wSnap, std::move(windows), std::move(savedExprs), std::move(savedOrder),
+            savedLimit, savedOffset, opts.useJit, opts.useParallel, &res.error);
+        if (!out) res.ok = false;
+        else res.table = std::move(out);
+    }
     return res;
 }
 

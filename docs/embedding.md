@@ -2,6 +2,16 @@
 
 `brotable` is a mutable, reactive, SIMD-JIT columnar table engine built on [`brass`](https://github.com/wlejon/brass), exposing both a C++20 API (`include/brotable/brotable.h`) and a pure-C11 API (`include/brotable/brotable_c.h`).
 
+## Capability Modules
+
+All headers live under `include/brotable/` and are also exported via the C11 API (`brotable_c.h`):
+- `table.h` — mutable chunked storage, COW snapshots, `appendZeroCopyChunk()`, `evictOldestChunks()`
+- `table_timeline.h` — `TableTimeline` temporal delta log, keyframe playback, scrubbing, `"BRTL"` serialization
+- `table_graph.h` — `GraphIndex` CSR traversal, shortest paths, SCC/WCC, dominator + retained-weight trees
+- `query_window.h` — `evaluateWindows()` analytic & rolling frames (`QueryPlan::windows`) and `materializeDerivedColumns()`
+- `table_stream.h` — `StreamIngestor` producer-consumer queue and `packSnapshotInto()`/`packDirtyChunksInto()` AoS/SoA GPU packers
+- `table_arrow.h` — Apache Arrow C Data (`ArrowSchema`/`ArrowArray`) & C Stream (`ArrowArrayStream`) zero-copy interop
+
 ## Installing
 
 Build and install from a checkout that also has `brass` (either installed beforehand via `CMAKE_PREFIX_PATH` or resolved from `../brass` / `bro_dependency`):

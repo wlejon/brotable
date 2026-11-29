@@ -154,6 +154,125 @@ int main(void) {
     bt_snapshot_destroy(snap);
     bt_table_destroy(tbl);
 
+    /* ── Timeline, Graph/Dominators, Window, Stream/Pack & Arrow C11 checks ── */
+    char err_msg[256] = {0};
+
+    /* 1. Timeline */
+    bt_column_def_t tl_cols[2] = {{"id", BT_COL_I64}, {"val", BT_COL_F64}};
+    bt_table_t* tl_tbl = bt_table_create(tl_cols, 2);
+    bt_timeline_options_t tl_opts = {2, 0};
+    bt_timeline_t* tl = bt_timeline_create(tl_tbl, &tl_opts);
+    check(tl != NULL, "timeline create");
+    bt_value_t tv[2];
+    tv[0] = (bt_value_t){BT_COL_I64, false, 1, 0, 0.0, NULL};
+    tv[1] = (bt_value_t){BT_COL_F64, false, 0, 0, 10.0, NULL};
+    bt_row_loc_t tloc = bt_timeline_append_row(tl, tv, 2);
+    check(bt_timeline_commit(tl, 1, "init"), "timeline commit 1");
+    check(bt_timeline_update_cell(tl, tloc, 1, (bt_value_t){BT_COL_F64, false, 0, 0, 42.0, NULL}),
+          "timeline update");
+    check(bt_timeline_commit(tl, 2, "upd"), "timeline commit 2");
+    check(bt_timeline_tick_count(tl) == 2, "timeline 2 ticks");
+    bt_snapshot_t* past_snap = bt_timeline_snapshot_at(tl, 1);
+    check(past_snap != NULL && bt_snapshot_row_count(past_snap) == 1, "timeline snapshot at 1");
+    bt_table_t* past_tbl = bt_timeline_materialize_at(tl, 1);
+    bt_value_t cell_val = bt_val_null();
+    check(past_tbl != NULL && bt_table_get_cell(past_tbl, tloc, 1, &cell_val) &&
+          approx(cell_val.f64, 10.0),
+          "timeline past val == 10");
+    bt_table_destroy(past_tbl);
+    bt_snapshot_destroy(past_snap);
+    bt_timeline_destroy(tl);
+    bt_table_destroy(tl_tbl);
+
+    /* 2. Graph + Dominator tree */
+    bt_column_def_t e_cols[2] = {{"src", BT_COL_I64}, {"dst", BT_COL_I64}};
+    bt_table_t* e_tbl = bt_table_create(e_cols, 2);
+    bt_value_t ev[2];
+    ev[0] = (bt_value_t){BT_COL_I64, false, 0, 0, 0.0, NULL};
+    ev[1] = (bt_value_t){BT_COL_I64, false, 1, 0, 0.0, NULL};
+    bt_table_append_row(e_tbl, ev, 2, NULL);
+    ev[1].i64 = 2;
+    bt_table_append_row(e_tbl, ev, 2, NULL);
+    ev[0].i64 = 1;
+    ev[1].i64 = 3;
+    bt_table_append_row(e_tbl, ev, 2, NULL);
+    ev[0].i64 = 2;
+    ev[1].i64 = 3;
+    bt_table_append_row(e_tbl, ev, 2, NULL);
+    bt_snapshot_t* e_snap = bt_table_snapshot(e_tbl);
+    bt_graph_options_t g_opts;
+    bt_graph_options_init(&g_opts);
+    bt_graph_t* graph = bt_graph_create(e_snap, &g_opts, err_msg, sizeof(err_msg));
+    check(graph != NULL, "graph create");
+    check(bt_graph_node_count(graph) == 4 && bt_graph_edge_count(graph) == 4, "graph counts");
+    int64_t bfs_root = 0;
+    bt_table_t* bfs_tbl = bt_graph_bfs(graph, &bfs_root, 1, 10, false);
+    check(bfs_tbl != NULL && bt_table_row_count(bfs_tbl) == 4, "graph bfs rows");
+    bt_table_t* dom_tbl = bt_graph_dominators(graph, 0, NULL, NULL, NULL);
+    check(dom_tbl != NULL && bt_table_row_count(dom_tbl) == 4, "graph dom rows");
+    bt_table_destroy(dom_tbl);
+    bt_table_destroy(bfs_tbl);
+    bt_graph_destroy(graph);
+    bt_snapshot_destroy(e_snap);
+    bt_table_destroy(e_tbl);
+
+    /* 3. Window evaluation */
+    bt_column_def_t w_cols[2] = {{"k", BT_COL_I64}, {"v", BT_COL_F64}};
+    bt_table_t* w_tbl = bt_table_create(w_cols, 2);
+    for (int i = 0; i < 3; ++i) {
+        bt_value_t r[2] = {
+            {BT_COL_I64, false, i, 0, 0.0, NULL},
+            {BT_COL_F64, false, 0, 0, (double)(i + 1) * 10.0, NULL}
+        };
+        bt_table_append_row(w_tbl, r, 2, NULL);
+    }
+    bt_snapshot_t* w_snap = bt_table_snapshot(w_tbl);
+    bt_window_spec_t w_spec = {0};
+    const char* ord_col = "k";
+    w_spec.op = BT_WIN_CUM_SUM;
+    w_spec.alias = "cum_v";
+    w_spec.input_col = "v";
+    w_spec.order_cols = &ord_col;
+    w_spec.order_count = 1;
+    bt_table_t* w_out = bt_window_evaluate(w_snap, &w_spec, 1, err_msg, sizeof(err_msg));
+    check(w_out != NULL && bt_table_row_count(w_out) == 3, "window rows");
+    check(bt_table_get_cell(w_out, (bt_row_loc_t){0, 2}, 2, &cell_val) &&
+          approx(cell_val.f64, 60.0), "cumsum == 60");
+
+    /* 4. StreamIngestor + Pack + Arrow Stream round-trip */
+    bt_stream_options_t s_opts = {4, 16, false};
+    bt_stream_t* st = bt_stream_create(w_cols, 2, &s_opts);
+    int64_t ks[4] = {10, 11, 12, 13};
+    double vs[4] = {1.5, 2.5, 3.5, 4.5};
+    const void* col_ptrs[2] = {ks, vs};
+    check(bt_stream_push_typed_batch(st, 4, col_ptrs) == 4, "stream push batch");
+    bt_stream_flush(st);
+    bt_table_t* s_tbl = bt_table_create(w_cols, 2);
+    bt_snapshot_t* s_snap = bt_stream_drain_snapshot(st, s_tbl);
+    check(s_snap != NULL && bt_snapshot_row_count(s_snap) == 4, "stream drain 4 rows");
+
+    bt_pack_field_t pf;
+    bt_pack_field_init(&pf, "v", BT_PACK_F32);
+    bt_pack_spec_t pspec = {BT_PACK_AOS, &pf, 1, 0};
+    float packed[4] = {0};
+    bt_pack_result_t pres = bt_pack_snapshot_into(s_snap, &pspec, packed, sizeof(packed),
+                                                  err_msg, sizeof(err_msg));
+    check(pres.ok && pres.rows_packed == 4 && approx(packed[3], 4.5), "pack f32");
+
+    struct ArrowArrayStream astream = {0};
+    check(bt_export_snapshot_arrow_stream(s_snap, &astream, err_msg, sizeof(err_msg)),
+          "export arrow stream");
+    bt_table_t* a_tbl = bt_table_from_arrow_stream(&astream, err_msg, sizeof(err_msg));
+    check(a_tbl != NULL && bt_table_row_count(a_tbl) == 4, "import arrow stream 4 rows");
+
+    bt_table_destroy(a_tbl);
+    bt_snapshot_destroy(s_snap);
+    bt_table_destroy(s_tbl);
+    bt_stream_destroy(st);
+    bt_table_destroy(w_out);
+    bt_snapshot_destroy(w_snap);
+    bt_table_destroy(w_tbl);
+
     printf("brotable C API test passed (%d checks)\n", g_checks);
     return 0;
 }

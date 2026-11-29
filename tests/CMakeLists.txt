@@ -18,6 +18,26 @@ if(BROTABLE_BUILD_TESTS)
     target_link_libraries(brotable_m2_test PRIVATE brotable::brotable)
     add_test(NAME brotable_m2_test COMMAND brotable_m2_test)
 
+    add_executable(brotable_timeline_test test_timeline.cpp)
+    target_link_libraries(brotable_timeline_test PRIVATE brotable::brotable)
+    add_test(NAME brotable_timeline_test COMMAND brotable_timeline_test)
+
+    add_executable(brotable_graph_test test_graph.cpp)
+    target_link_libraries(brotable_graph_test PRIVATE brotable::brotable)
+    add_test(NAME brotable_graph_test COMMAND brotable_graph_test)
+
+    add_executable(brotable_window_test test_window.cpp)
+    target_link_libraries(brotable_window_test PRIVATE brotable::brotable)
+    add_test(NAME brotable_window_test COMMAND brotable_window_test)
+
+    add_executable(brotable_stream_test test_stream.cpp)
+    target_link_libraries(brotable_stream_test PRIVATE brotable::brotable)
+    add_test(NAME brotable_stream_test COMMAND brotable_stream_test)
+
+    add_executable(brotable_arrow_test test_arrow.cpp)
+    target_link_libraries(brotable_arrow_test PRIVATE brotable::brotable)
+    add_test(NAME brotable_arrow_test COMMAND brotable_arrow_test)
+
     add_library(brotable_c_headers_check STATIC test_c_headers.c)
     target_link_libraries(brotable_c_headers_check PRIVATE brotable::brotable)
     set_target_properties(brotable_c_headers_check PROPERTIES

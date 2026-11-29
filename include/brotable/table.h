@@ -123,6 +123,30 @@ public:
     /// Tombstones a row at `loc` (returns false if already dead/invalid).
     bool removeRow(RowLoc loc);
 
+    /// Restores a row at `loc` (allocating padding tombstones if needed) with `values`.
+    bool restoreRow(RowLoc loc, std::span<const ScalarValue> values);
+
+    /// External zero-copy column buffer descriptor for appendZeroCopyChunk().
+    struct ZeroCopyColumnRef {
+        const uint8_t* fixedData = nullptr;
+        size_t fixedBytes = 0;
+        const uint8_t* strArena = nullptr;
+        size_t strArenaBytes = 0;
+        const uint64_t* nullWords = nullptr;
+        std::shared_ptr<const void> owner;
+    };
+
+    /// Appends a read-only zero-copy chunk backed by external caller-owned buffers.
+    bool appendZeroCopyChunk(uint32_t rowCount, std::span<const ZeroCopyColumnRef> cols,
+                             std::string* outError = nullptr);
+
+    /// Moves an already-populated TableChunk directly into the table (zero row copy).
+    bool appendChunkDirect(TableChunk&& chunk, std::string* outError = nullptr);
+
+    /// Evicts up to `count` oldest chunks from the front (ring-buffer bounding).
+    /// Returns number of chunks evicted.
+    size_t evictOldestChunks(size_t count);
+
     /// Resolves Nth alive row (0-based) to physical RowLoc.
     bool resolveAliveRow(size_t aliveOrdinal, RowLoc& out) const;
 

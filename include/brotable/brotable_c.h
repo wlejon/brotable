@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "brotable/table_arrow.h"
+
 #if defined(_WIN32)
 #  if defined(BROTABLE_BUILDING_SHARED)
 #    define BROTABLE_API __declspec(dllexport)
@@ -296,6 +298,245 @@ BROTABLE_API bool bt_save_file(const bt_snapshot_t* snap, const char* path,
 BROTABLE_API bt_table_t* bt_load_file(const char* path, char* err_buf, size_t err_cap);
 BROTABLE_API bt_snapshot_t* bt_mmap_file(const char* path, bool verify_checksum,
                                          char* err_buf, size_t err_cap);
+
+/* ── Zero-Copy Chunks & Ring-Buffer Eviction ─────────────────────────────── */
+
+typedef struct bt_zero_copy_col_t {
+    const uint8_t* fixed_data;
+    size_t fixed_bytes;
+    const uint8_t* str_arena;
+    size_t str_arena_bytes;
+    const uint64_t* null_words;
+    void (*release)(void* user_data);
+    void* user_data;
+} bt_zero_copy_col_t;
+
+BROTABLE_API bool bt_table_append_zero_copy_chunk(bt_table_t* t,
+                                                  uint32_t row_count,
+                                                  const bt_zero_copy_col_t* cols,
+                                                  size_t col_count,
+                                                  char* err_buf, size_t err_cap);
+BROTABLE_API size_t bt_table_evict_oldest_chunks(bt_table_t* t, size_t count);
+BROTABLE_API bool bt_table_restore_row(bt_table_t* t, bt_row_loc_t loc,
+                                       const bt_value_t* values, size_t value_count);
+
+/* ── Temporal / Time-Travel Timeline ─────────────────────────────────────── */
+
+typedef struct bt_timeline_t bt_timeline_t;
+
+typedef struct bt_timeline_options_t {
+    uint32_t keyframe_interval;
+    size_t max_ticks;
+} bt_timeline_options_t;
+
+BROTABLE_API bt_timeline_t* bt_timeline_create(bt_table_t* table,
+                                               const bt_timeline_options_t* opts);
+BROTABLE_API void bt_timeline_destroy(bt_timeline_t* tl);
+BROTABLE_API bt_row_loc_t bt_timeline_append_row(bt_timeline_t* tl,
+                                                 const bt_value_t* values,
+                                                 size_t value_count);
+BROTABLE_API bool bt_timeline_update_cell(bt_timeline_t* tl, bt_row_loc_t loc,
+                                          size_t col_idx, bt_value_t value);
+BROTABLE_API bool bt_timeline_remove_row(bt_timeline_t* tl, bt_row_loc_t loc);
+BROTABLE_API bool bt_timeline_commit(bt_timeline_t* tl, int64_t tick, const char* tag);
+BROTABLE_API bool bt_timeline_commit_snapshot(bt_timeline_t* tl, int64_t tick, const char* tag);
+BROTABLE_API size_t bt_timeline_tick_count(const bt_timeline_t* tl);
+BROTABLE_API int64_t bt_timeline_min_tick(const bt_timeline_t* tl);
+BROTABLE_API int64_t bt_timeline_max_tick(const bt_timeline_t* tl);
+BROTABLE_API bt_snapshot_t* bt_timeline_snapshot_at(bt_timeline_t* tl, int64_t tick);
+BROTABLE_API bt_table_t* bt_timeline_materialize_at(bt_timeline_t* tl, int64_t tick);
+BROTABLE_API bool bt_timeline_save_file(const bt_timeline_t* tl, const char* path,
+                                        char* err_buf, size_t err_cap);
+BROTABLE_API bt_timeline_t* bt_timeline_load_file(const char* path,
+                                                  char* err_buf, size_t err_cap);
+
+/* ── CSR Graph Index & Dominator Trees ───────────────────────────────────── */
+
+typedef struct bt_graph_t bt_graph_t;
+
+typedef struct bt_graph_options_t {
+    const char* src_col;
+    const char* dst_col;
+    const char* weight_col;
+    bool directed;
+    bool build_reverse;
+} bt_graph_options_t;
+
+BROTABLE_API void bt_graph_options_init(bt_graph_options_t* opts);
+BROTABLE_API bt_graph_t* bt_graph_create(const bt_snapshot_t* edge_snap,
+                                         const bt_graph_options_t* opts,
+                                         char* err_buf, size_t err_cap);
+BROTABLE_API void bt_graph_destroy(bt_graph_t* g);
+BROTABLE_API bool bt_graph_refresh(bt_graph_t* g, const bt_snapshot_t* edge_snap,
+                                   char* err_buf, size_t err_cap);
+BROTABLE_API size_t bt_graph_node_count(const bt_graph_t* g);
+BROTABLE_API size_t bt_graph_edge_count(const bt_graph_t* g);
+BROTABLE_API uint32_t bt_graph_degree_out(const bt_graph_t* g, int64_t node_id);
+BROTABLE_API uint32_t bt_graph_degree_in(const bt_graph_t* g, int64_t node_id);
+BROTABLE_API bt_table_t* bt_graph_bfs(const bt_graph_t* g, const int64_t* roots,
+                                      size_t root_count, uint32_t max_depth, bool reverse);
+BROTABLE_API bool bt_graph_shortest_path(const bt_graph_t* g, int64_t src, int64_t dst,
+                                         bool weighted, int64_t* out_nodes,
+                                         size_t max_nodes, size_t* out_len,
+                                         double* out_total_weight);
+BROTABLE_API bt_table_t* bt_graph_connected_components(const bt_graph_t* g,
+                                                       bool weakly_connected);
+BROTABLE_API bt_table_t* bt_graph_dominators(const bt_graph_t* g, int64_t root,
+                                             const bt_snapshot_t* node_snap,
+                                             const char* node_id_col,
+                                             const char* self_weight_col);
+BROTABLE_API bool bt_graph_topological_sort(const bt_graph_t* g, int64_t* out_order,
+                                            size_t max_nodes, size_t* out_len,
+                                            bool* out_has_cycle);
+
+/* ── Window Functions & Derived Columns ──────────────────────────────────── */
+
+typedef enum bt_window_op_t {
+    BT_WIN_ROW_NUMBER = 0,
+    BT_WIN_RANK = 1,
+    BT_WIN_DENSE_RANK = 2,
+    BT_WIN_LAG = 3,
+    BT_WIN_LEAD = 4,
+    BT_WIN_DELTA = 5,
+    BT_WIN_CUM_SUM = 6,
+    BT_WIN_ROLLING_SUM = 7,
+    BT_WIN_ROLLING_AVG = 8,
+    BT_WIN_ROLLING_MIN = 9,
+    BT_WIN_ROLLING_MAX = 10
+} bt_window_op_t;
+
+typedef struct bt_window_spec_t {
+    bt_window_op_t op;
+    const char* alias;
+    const char* input_col;
+    const char* const* partition_by;
+    size_t partition_count;
+    const char* const* order_cols;
+    const bool* order_desc;
+    size_t order_count;
+    int32_t offset;
+    uint32_t frame_preceding;
+    uint32_t frame_following;
+    bt_value_t default_value;
+} bt_window_spec_t;
+
+typedef struct bt_derived_spec_t {
+    const char* name;
+    bt_col_type_t output_type;
+    uint32_t root_expr;
+} bt_derived_spec_t;
+
+BROTABLE_API void bt_plan_add_window(bt_plan_t* plan, const bt_window_spec_t* spec);
+BROTABLE_API bt_table_t* bt_window_evaluate(const bt_snapshot_t* snap,
+                                            const bt_window_spec_t* specs,
+                                            size_t spec_count,
+                                            char* err_buf, size_t err_cap);
+BROTABLE_API bt_table_t* bt_materialize_derived(const bt_snapshot_t* snap,
+                                                const bt_plan_t* expr_holder,
+                                                const bt_derived_spec_t* specs,
+                                                size_t spec_count,
+                                                bool use_jit,
+                                                char* err_buf, size_t err_cap);
+
+/* ── Streaming Ingestor & Dense GPU/Typed Buffer Packer ──────────────────── */
+
+typedef struct bt_stream_t bt_stream_t;
+
+typedef struct bt_stream_options_t {
+    size_t max_chunks;
+    size_t max_pending_chunks;
+    bool drop_on_overflow;
+} bt_stream_options_t;
+
+typedef struct bt_stream_stats_t {
+    uint64_t rows_pushed;
+    uint64_t rows_published;
+    uint64_t chunks_published;
+    uint64_t chunks_evicted;
+    uint64_t dropped_rows;
+    size_t pending_chunks;
+} bt_stream_stats_t;
+
+BROTABLE_API bt_stream_t* bt_stream_create(const bt_column_def_t* cols, size_t col_count,
+                                           const bt_stream_options_t* opts);
+BROTABLE_API void bt_stream_destroy(bt_stream_t* st);
+BROTABLE_API bool bt_stream_push_row(bt_stream_t* st, const bt_value_t* values,
+                                     size_t value_count);
+BROTABLE_API size_t bt_stream_push_typed_batch(bt_stream_t* st, uint32_t count,
+                                               const void* const* col_data);
+BROTABLE_API void bt_stream_flush(bt_stream_t* st);
+BROTABLE_API size_t bt_stream_drain(bt_stream_t* st, bt_table_t* target);
+BROTABLE_API bt_snapshot_t* bt_stream_drain_snapshot(bt_stream_t* st, bt_table_t* target);
+BROTABLE_API bt_stream_stats_t bt_stream_stats(const bt_stream_t* st);
+
+typedef enum bt_pack_dtype_t {
+    BT_PACK_F32 = 0,
+    BT_PACK_F64 = 1,
+    BT_PACK_I32 = 2,
+    BT_PACK_U32 = 3
+} bt_pack_dtype_t;
+
+typedef enum bt_pack_layout_t {
+    BT_PACK_AOS = 0,
+    BT_PACK_SOA = 1
+} bt_pack_layout_t;
+
+typedef struct bt_pack_field_t {
+    const char* col_name;
+    int32_t col_idx;
+    bt_pack_dtype_t dtype;
+    double scale;
+    double bias;
+    uint32_t byte_offset;
+} bt_pack_field_t;
+
+typedef struct bt_pack_spec_t {
+    bt_pack_layout_t layout;
+    const bt_pack_field_t* fields;
+    size_t field_count;
+    uint32_t aos_stride_bytes;
+} bt_pack_spec_t;
+
+typedef struct bt_pack_result_t {
+    bool ok;
+    size_t rows_packed;
+    size_t bytes_written;
+    size_t stride_bytes;
+    size_t chunks_touched;
+} bt_pack_result_t;
+
+BROTABLE_API void bt_pack_field_init(bt_pack_field_t* f, const char* col_name,
+                                     bt_pack_dtype_t dtype);
+BROTABLE_API size_t bt_pack_compute_bytes(const bt_pack_spec_t* spec, size_t row_count,
+                                          size_t* out_stride);
+BROTABLE_API bt_pack_result_t bt_pack_snapshot_into(const bt_snapshot_t* snap,
+                                                    const bt_pack_spec_t* spec,
+                                                    void* dst, size_t dst_bytes,
+                                                    char* err_buf, size_t err_cap);
+BROTABLE_API bt_pack_result_t bt_pack_dirty_chunks_into(const bt_snapshot_t* snap,
+                                                        uint64_t since_version,
+                                                        const bt_pack_spec_t* spec,
+                                                        void* dst, size_t dst_bytes,
+                                                        char* err_buf, size_t err_cap);
+
+/* ── Apache Arrow C Data & C Stream Interop ──────────────────────────────── */
+
+BROTABLE_API bool bt_export_chunk_arrow(const bt_snapshot_t* snap, size_t chunk_idx,
+                                        struct ArrowSchema* out_schema,
+                                        struct ArrowArray* out_array,
+                                        char* err_buf, size_t err_cap);
+BROTABLE_API bool bt_export_snapshot_arrow_stream(const bt_snapshot_t* snap,
+                                                  struct ArrowArrayStream* out_stream,
+                                                  char* err_buf, size_t err_cap);
+BROTABLE_API bool bt_import_arrow(bt_table_t* t,
+                                  const struct ArrowSchema* schema,
+                                  const struct ArrowArray* array,
+                                  char* err_buf, size_t err_cap);
+BROTABLE_API bool bt_import_arrow_stream(bt_table_t* t,
+                                         struct ArrowArrayStream* stream,
+                                         char* err_buf, size_t err_cap);
+BROTABLE_API bt_table_t* bt_table_from_arrow_stream(struct ArrowArrayStream* stream,
+                                                    char* err_buf, size_t err_cap);
 
 #ifdef __cplusplus
 }

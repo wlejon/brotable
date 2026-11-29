@@ -132,6 +132,37 @@ struct SpatialFilterSpec {
     double radius = 0.0;
 };
 
+enum class WindowOp : uint8_t {
+    RowNumber = 0,
+    Rank,
+    DenseRank,
+    Lag,
+    Lead,
+    Delta,
+    CumSum,
+    RollingSum,
+    RollingAvg,
+    RollingMin,
+    RollingMax,
+};
+
+struct WindowOrderKey {
+    std::string colName;
+    bool descending = false;
+};
+
+struct WindowSpec {
+    WindowOp op = WindowOp::RowNumber;
+    std::string alias;
+    std::string inputCol;
+    std::vector<std::string> partitionBy;
+    std::vector<WindowOrderKey> orderBy;
+    int32_t offset = 1;
+    uint32_t framePreceding = 0;
+    uint32_t frameFollowing = 0;
+    ScalarValue defaultValue = ScalarValue::makeNull();
+};
+
 struct QueryPlan {
     ExprArena exprs;
     std::vector<uint32_t> filters;          // pre-join (side 0) or all filters if no join
@@ -142,6 +173,7 @@ struct QueryPlan {
     std::vector<std::string> groupAliases;
     std::vector<AggSpec> aggregates;
     std::vector<SelectItem> selectItems;
+    std::vector<WindowSpec> windows;
     std::vector<OrderByItem> orderBy;
     int64_t limit = -1;
     int64_t offset = 0;
