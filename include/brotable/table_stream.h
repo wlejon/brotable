@@ -115,4 +115,8 @@ PackResult packSelectionInto(const TableSnapshot& snap, std::span<const RowLoc> 
 PackResult packDirtyChunksInto(const TableSnapshot& snap, uint64_t sinceVersion,
                                const PackSpec& spec, void* dst, size_t dstBytes);
 
+/// Packs a single chunk's alive rows densely into `dst` (AoS layout only) for fixed-slot GPU rings.
+PackResult packChunkInto(const TableSnapshot& snap, size_t chunkIdx,
+                         const PackSpec& spec, void* dst, size_t dstBytes);
+
 }  // namespace brotable

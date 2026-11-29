@@ -524,4 +524,41 @@ PackResult packDirtyChunksInto(const TableSnapshot& snap, uint64_t sinceVersion,
     return res;
 }
 
+PackResult packChunkInto(const TableSnapshot& snap, size_t chunkIdx,
+                         const PackSpec& spec, void* dst, size_t dstBytes) {
+    PackResult res;
+    if (spec.layout != PackLayout::AoS) {
+        res.ok = false;
+        res.error = "packChunkInto supports AoS layout only";
+        return res;
+    }
+    if (chunkIdx >= snap.chunks.size()) {
+        res.ok = false;
+        res.error = "chunkIdx out of bounds";
+        return res;
+    }
+    std::vector<size_t> colIndices;
+    std::vector<uint32_t> offsets;
+    size_t stride = 0;
+    if (!resolvePackSpec(snap, spec, colIndices, offsets, stride, res.error)) {
+        res.ok = false;
+        return res;
+    }
+    res.strideBytes = stride;
+    const auto& fc = snap.chunks[chunkIdx];
+    if (fc.aliveCount == 0 || fc.rowCount == 0) return res;
+    const size_t needed = static_cast<size_t>(fc.aliveCount) * stride;
+    if (!dst || dstBytes < needed) {
+        res.ok = false;
+        res.error = "destination buffer missing or too small for chunk";
+        return res;
+    }
+    size_t outRow = 0;
+    packChunkRowsAoS(fc, colIndices, spec.fields, offsets, stride, static_cast<uint8_t*>(dst), outRow);
+    res.rowsPacked = outRow;
+    res.bytesWritten = outRow * stride;
+    res.chunksTouched = 1;
+    return res;
+}
+
 }  // namespace brotable

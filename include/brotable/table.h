@@ -217,7 +217,10 @@ private:
     uint64_t schemaHash_ = 0;
     uint64_t version_ = 1;
     uint64_t structureVersion_ = 1;
-    uint64_t nextChunkId_ = 1;
 };
+
+/// Process-wide monotonically increasing chunk ID generator so distinct tables/snapshots
+/// never collide when reusing chunk-level caches in ReactiveQuery.
+uint64_t allocGlobalChunkId() noexcept;
 
 }  // namespace brotable

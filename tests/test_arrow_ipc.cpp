@@ -8,7 +8,9 @@
 #endif
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace brotable;
@@ -71,9 +73,37 @@ int main() {
     assert(streamTbl->getCell({0, 7}, 4).isNull);
     assert(streamTbl->getCell({1, 0}, 0).u64 == 0xFFFF000000000000ULL + 4096ULL * 64ULL);
 
-    // 3. Arrow IPC File ("ARROW1") save -> load -> zero-copy mmap
+    // 3. Arrow IPC File ("ARROW1") save -> wire-format framing audit -> load -> zero-copy mmap
     std::string path = (std::filesystem::temp_directory_path() / "brotable_test.arrow").string();
     assert(saveArrowIpcFile(*snap, path, &err));
+
+    // Wire-format audit: ARROW1\0\0 header, 0xFFFFFFFF continuation at offset 8, footer len + ARROW1 tail
+    {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        assert(f.good());
+        const size_t sz = static_cast<size_t>(f.tellg());
+        assert(sz > 32);
+        std::vector<uint8_t> raw(sz);
+        f.seekg(0);
+        f.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(sz));
+        assert(std::memcmp(raw.data(), "ARROW1\0\0", 8) == 0);
+        uint32_t cont0 = 0;
+        std::memcpy(&cont0, raw.data() + 8, 4);
+        assert(cont0 == 0xFFFFFFFFu);
+        assert(std::memcmp(raw.data() + sz - 6, "ARROW1", 6) == 0);
+        int32_t footerLen = 0;
+        std::memcpy(&footerLen, raw.data() + sz - 10, 4);
+        assert(footerLen > 0 && static_cast<size_t>(footerLen) + 18 < sz);
+
+        // Corrupt / truncated IPC stream must fail cleanly without crashing
+        std::shared_ptr<Table> badTbl;
+        std::string badErr;
+        assert(!deserializeArrowIpcStream(raw.data(), 12, badTbl, &badErr));
+        assert(!badErr.empty());
+        std::vector<uint8_t> junk(64, 0xAB);
+        assert(!deserializeArrowIpcStream(junk.data(), junk.size(), badTbl, &badErr));
+    }
+
     auto loaded = loadArrowIpcFile(path, &err);
     assert(loaded && loaded->rowCount() == 4200);
 

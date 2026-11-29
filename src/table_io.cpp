@@ -620,7 +620,7 @@ std::shared_ptr<TableSnapshot> parseSnapshotImpl(const uint8_t* data, size_t siz
             return nullptr;
         }
         TableSnapshot::FrozenChunk fc;
-        fc.chunkId = ci + 1;
+        fc.chunkId = allocGlobalChunkId();
         fc.dirtyVersion = 1;
         fc.rowCount = rowCount;
         fc.aliveCount = aliveCount;

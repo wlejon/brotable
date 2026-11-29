@@ -53,31 +53,33 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalAgg(const std::shared_ptr
                                                            const QueryPlan& boundPlan,
                                                            const CompiledKernel* kernel) {
     ReactiveRefreshResult out;
-    const bool canReuseChunks =
-        lastResult_ &&
-        snap->structureVersion == lastStructureVersion_ &&
-        cache_.size() == snap->chunks.size();
-
-    if (!canReuseChunks) {
-        cache_.clear();
-        cache_.resize(snap->chunks.size());
-    }
+    const bool allowReuse = (lastResult_ != nullptr);
+    std::unordered_map<uint64_t, CachedChunk> nextCache;
+    nextCache.reserve(snap->chunks.size());
+    std::vector<uint64_t> chunkOrder;
+    chunkOrder.reserve(snap->chunks.size());
 
     const size_t nAggs = boundPlan.aggregates.size();
     std::vector<uint32_t> chunkMatches;
 
     for (size_t ci = 0; ci < snap->chunks.size(); ++ci) {
         const auto& fc = snap->chunks[ci];
-        CachedChunk& cc = cache_[ci];
-        if (canReuseChunks && cc.chunkId == fc.chunkId && cc.dirtyVersion == fc.dirtyVersion) {
-            ++out.reusedChunks;
-            continue;
+        const uint64_t cid = fc.chunkId != 0 ? fc.chunkId : (0x8000000000000000ULL | static_cast<uint64_t>(ci));
+        chunkOrder.push_back(cid);
+        if (allowReuse && fc.chunkId != 0) {
+            if (auto it = cacheById_.find(cid);
+                it != cacheById_.end() && it->second.dirtyVersion == fc.dirtyVersion) {
+                it->second.lastChunkIdx = static_cast<uint32_t>(ci);
+                nextCache.emplace(cid, std::move(it->second));
+                ++out.reusedChunks;
+                continue;
+            }
         }
 
+        CachedChunk cc;
         cc.chunkId = fc.chunkId;
         cc.dirtyVersion = fc.dirtyVersion;
-        cc.aggGroups.clear();
-        cc.aggBuckets.clear();
+        cc.lastChunkIdx = static_cast<uint32_t>(ci);
         chunkMatches.clear();
         scanSingleChunkMatches(kernel, boundPlan, *snap, ci, chunkMatches);
 
@@ -155,13 +157,17 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalAgg(const std::shared_ptr
                 }
             }
         }
+        nextCache.emplace(cid, std::move(cc));
         ++out.recomputedChunks;
     }
 
-    // Merge all chunks' partial aggregates.
+    cacheById_ = std::move(nextCache);
+
+    // Merge all chunks' partial aggregates in deterministic snapshot chunk order.
     std::vector<ChunkGroupEntry> merged;
     std::unordered_map<uint64_t, std::vector<size_t>> mergedBuckets;
-    for (const CachedChunk& cc : cache_) {
+    for (uint64_t cid : chunkOrder) {
+        const CachedChunk& cc = cacheById_.at(cid);
         for (const ChunkGroupEntry& cg : cc.aggGroups) {
             size_t mIdx = SIZE_MAX;
             if (auto it = mergedBuckets.find(cg.keyHash); it != mergedBuckets.end()) {
@@ -266,19 +272,15 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalJoin(const std::shared_pt
         hasRightHashMap_ = true;
     }
 
-    const bool canReuseChunks =
-        lastResult_ &&
-        rightSame &&
-        snap->structureVersion == lastStructureVersion_ &&
-        cache_.size() == snap->chunks.size();
+    const bool allowReuse = (lastResult_ != nullptr) && rightSame;
 
     cachedRightPtr_ = right;
     cachedRightVersion_ = rVer;
 
-    if (!canReuseChunks) {
-        cache_.clear();
-        cache_.resize(snap->chunks.size());
-    }
+    std::unordered_map<uint64_t, CachedChunk> nextCache;
+    nextCache.reserve(snap->chunks.size());
+    std::vector<uint64_t> chunkOrder;
+    chunkOrder.reserve(snap->chunks.size());
 
     std::vector<uint32_t> chunkMatches;
     std::vector<RowLoc> candidates;
@@ -287,20 +289,30 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalJoin(const std::shared_pt
 
     for (size_t ci = 0; ci < snap->chunks.size(); ++ci) {
         const auto& fc = snap->chunks[ci];
-        CachedChunk& cc = cache_[ci];
-        if (canReuseChunks && cc.chunkId == fc.chunkId && cc.dirtyVersion == fc.dirtyVersion) {
-            ++out.reusedChunks;
-            totalPairs += cc.joinPairs.size();
-            continue;
+        const uint32_t lChunk = static_cast<uint32_t>(ci);
+        const uint64_t cid = fc.chunkId != 0 ? fc.chunkId : (0x8000000000000000ULL | static_cast<uint64_t>(ci));
+        chunkOrder.push_back(cid);
+        if (allowReuse && fc.chunkId != 0) {
+            if (auto it = cacheById_.find(cid);
+                it != cacheById_.end() && it->second.dirtyVersion == fc.dirtyVersion) {
+                if (it->second.lastChunkIdx != lChunk) {
+                    for (MatchPair& mp : it->second.joinPairs) mp.left.chunkIdx = lChunk;
+                    it->second.lastChunkIdx = lChunk;
+                }
+                totalPairs += it->second.joinPairs.size();
+                nextCache.emplace(cid, std::move(it->second));
+                ++out.reusedChunks;
+                continue;
+            }
         }
 
+        CachedChunk cc;
         cc.chunkId = fc.chunkId;
         cc.dirtyVersion = fc.dirtyVersion;
-        cc.joinPairs.clear();
+        cc.lastChunkIdx = lChunk;
         chunkMatches.clear();
         scanSingleChunkMatches(kernel, boundPlan, *snap, ci, chunkMatches);
 
-        const uint32_t lChunk = static_cast<uint32_t>(ci);
         for (uint32_t lRow : chunkMatches) {
             candidates.clear();
             if (rightSingleIdx) {
@@ -348,12 +360,16 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalJoin(const std::shared_pt
             }
         }
         totalPairs += cc.joinPairs.size();
+        nextCache.emplace(cid, std::move(cc));
         ++out.recomputedChunks;
     }
 
+    cacheById_ = std::move(nextCache);
+
     std::vector<MatchPair> allPairs;
     allPairs.reserve(totalPairs);
-    for (const CachedChunk& cc : cache_) {
+    for (uint64_t cid : chunkOrder) {
+        const CachedChunk& cc = cacheById_.at(cid);
         allPairs.insert(allPairs.end(), cc.joinPairs.begin(), cc.joinPairs.end());
     }
 
@@ -379,7 +395,7 @@ ReactiveRefreshResult ReactiveQuery::refresh() {
         out.changed = false;
         out.version = curVer;
         out.recomputedChunks = 0;
-        out.reusedChunks = cache_.size();
+        out.reusedChunks = cacheById_.size();
         return out;
     }
 
@@ -396,7 +412,7 @@ ReactiveRefreshResult ReactiveQuery::refreshFromSnapshot(
         out.changed = false;
         out.version = snap->version;
         out.recomputedChunks = 0;
-        out.reusedChunks = cache_.size();
+        out.reusedChunks = cacheById_.size();
         return out;
     }
 
@@ -406,7 +422,7 @@ ReactiveRefreshResult ReactiveQuery::refreshFromSnapshot(
         lastVersion_ = snap->version;
         lastStructureVersion_ = snap->structureVersion;
         lastSnapPtr_ = snap.get();
-        cache_.clear();
+        cacheById_.clear();
         out.recomputedChunks = snap->chunks.size();
         out.reusedChunks = 0;
         out.table = lastResult_;
@@ -430,7 +446,7 @@ ReactiveRefreshResult ReactiveQuery::refreshFromSnapshot(
         lastVersion_ = snap->version;
         lastStructureVersion_ = snap->structureVersion;
         lastSnapPtr_ = snap.get();
-        cache_.clear();
+        cacheById_.clear();
         out.recomputedChunks = snap->chunks.size();
         out.reusedChunks = 0;
         out.table = lastResult_;
@@ -460,7 +476,7 @@ ReactiveRefreshResult ReactiveQuery::refreshFromSnapshot(
         lastVersion_ = snap->version;
         lastStructureVersion_ = snap->structureVersion;
         lastSnapPtr_ = snap.get();
-        cache_.clear();
+        cacheById_.clear();
         out.recomputedChunks = snap->chunks.size();
         out.reusedChunks = 0;
         out.table = lastResult_;
@@ -469,35 +485,44 @@ ReactiveRefreshResult ReactiveQuery::refreshFromSnapshot(
         return out;
     }
 
-    const bool canIncrementalChunks =
-        lastResult_ &&
-        snap->structureVersion == lastStructureVersion_ &&
-        cache_.size() == snap->chunks.size();
-
-    if (!canIncrementalChunks) {
-        cache_.clear();
-        cache_.resize(snap->chunks.size());
-    }
+    const bool allowReuse = (lastResult_ != nullptr);
+    std::unordered_map<uint64_t, CachedChunk> nextCache;
+    nextCache.reserve(snap->chunks.size());
+    std::vector<uint64_t> chunkOrder;
+    chunkOrder.reserve(snap->chunks.size());
 
     size_t totalMatches = 0;
     for (size_t ci = 0; ci < snap->chunks.size(); ++ci) {
         const auto& fc = snap->chunks[ci];
-        CachedChunk& cc = cache_[ci];
-        if (canIncrementalChunks && cc.chunkId == fc.chunkId && cc.dirtyVersion == fc.dirtyVersion) {
-            ++out.reusedChunks;
-        } else {
-            cc.chunkId = fc.chunkId;
-            cc.dirtyVersion = fc.dirtyVersion;
-            scanSingleChunkMatches(kernel.get(), boundPlan, *snap, ci, cc.matchRows);
-            ++out.recomputedChunks;
+        const uint64_t cid = fc.chunkId != 0 ? fc.chunkId : (0x8000000000000000ULL | static_cast<uint64_t>(ci));
+        chunkOrder.push_back(cid);
+        if (allowReuse && fc.chunkId != 0) {
+            if (auto it = cacheById_.find(cid);
+                it != cacheById_.end() && it->second.dirtyVersion == fc.dirtyVersion) {
+                it->second.lastChunkIdx = static_cast<uint32_t>(ci);
+                totalMatches += it->second.matchRows.size();
+                nextCache.emplace(cid, std::move(it->second));
+                ++out.reusedChunks;
+                continue;
+            }
         }
+        CachedChunk cc;
+        cc.chunkId = fc.chunkId;
+        cc.dirtyVersion = fc.dirtyVersion;
+        cc.lastChunkIdx = static_cast<uint32_t>(ci);
+        scanSingleChunkMatches(kernel.get(), boundPlan, *snap, ci, cc.matchRows);
         totalMatches += cc.matchRows.size();
+        nextCache.emplace(cid, std::move(cc));
+        ++out.recomputedChunks;
     }
+
+    cacheById_ = std::move(nextCache);
 
     std::vector<RowLoc> leftMatches;
     leftMatches.reserve(totalMatches);
     for (uint32_t ci = 0; ci < snap->chunks.size(); ++ci) {
-        for (uint32_t r : cache_[ci].matchRows) {
+        const CachedChunk& cc = cacheById_.at(chunkOrder[ci]);
+        for (uint32_t r : cc.matchRows) {
             leftMatches.push_back(RowLoc{ci, r});
         }
     }

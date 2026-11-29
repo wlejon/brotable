@@ -54,6 +54,7 @@ private:
     struct CachedChunk {
         uint64_t chunkId = 0;
         uint64_t dirtyVersion = 0;
+        uint32_t lastChunkIdx = UINT32_MAX;
         std::vector<uint32_t> matchRows;
         std::vector<ChunkGroupEntry> aggGroups;
         std::unordered_map<uint64_t, std::vector<size_t>> aggBuckets;
@@ -70,7 +71,7 @@ private:
     std::shared_ptr<Table> table_;
     QueryPlan plan_;
     ExecOptions opts_;
-    std::vector<CachedChunk> cache_;
+    std::unordered_map<uint64_t, CachedChunk> cacheById_;
     const TableSnapshot* cachedRightPtr_ = nullptr;
     uint64_t cachedRightVersion_ = 0;
     std::unordered_map<uint64_t, std::vector<RowLoc>> rightHashMap_;

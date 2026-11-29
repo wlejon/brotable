@@ -1,4 +1,5 @@
 #include "brotable/table_stream.h"
+#include "brotable/table_reactive.h"
 
 #include <array>
 #include <atomic>
@@ -145,6 +146,92 @@ int main() {
         assert(freed.load() == 0);  // still held by zcTbl and zsnap!
     }
     assert(freed.load() == 1);  // released when table & snapshot drop
+
+    // 4. Sliding ring buffer ReactiveQuery reuse across append + evictOldestChunks + packChunkInto
+    {
+        auto ringTbl = std::make_shared<Table>(std::vector<ColumnDef>{
+            {"ch", ColType::I32}, {"val", ColType::F32},
+        });
+        StreamOptions ringOpts;
+        ringOpts.maxChunks = 8;
+        ringOpts.maxPendingChunks = 16;
+        StreamIngestor ringStream(ringTbl->schema(), ringOpts);
+
+        QueryPlan aggPlan;
+        aggPlan.groupKeys.push_back(aggPlan.exprs.col("ch"));
+        aggPlan.groupAliases.push_back("ch");
+        aggPlan.aggregates.push_back(AggSpec{AggSpec::Kind::Count, "cnt", kInvalidExpr, ColType::I64});
+        aggPlan.aggregates.push_back(AggSpec{AggSpec::Kind::Sum, "total", aggPlan.exprs.col("val"), ColType::F64});
+        ReactiveQuery aggRq(ringTbl, std::move(aggPlan));
+
+        QueryPlan fltPlan;
+        fltPlan.filters.push_back(fltPlan.exprs.bin(
+            ExprOp::Gt, fltPlan.exprs.col("val"), fltPlan.exprs.lit(ScalarValue::makeF64(5.0))));
+        ReactiveQuery fltRq(ringTbl, std::move(fltPlan));
+
+        std::vector<int32_t> chBuf(kChunkRows);
+        std::vector<float> valBuf(kChunkRows);
+        auto pushChunk = [&](float baseVal) {
+            for (uint32_t i = 0; i < kChunkRows; ++i) {
+                chBuf[i] = static_cast<int32_t>(i & 7);
+                valBuf[i] = baseVal;
+            }
+            const void* ptrs[2] = {chBuf.data(), valBuf.data()};
+            ringStream.pushTypedBatch(kChunkRows, ptrs);
+            ringStream.drain(*ringTbl);
+        };
+
+        for (int c = 0; c < 8; ++c) pushChunk(static_cast<float>(c + 1));
+        assert(ringTbl->chunkCount() == 8);
+        auto r0 = aggRq.refresh();
+        auto f0 = fltRq.refresh();
+        assert(r0.recomputedChunks == 8 && r0.reusedChunks == 0);
+        assert(f0.recomputedChunks == 8 && f0.reusedChunks == 0);
+
+        // Push 9th chunk -> evicts chunk 0, appends chunk 8 -> 7 untouched chunks reused!
+        pushChunk(10.0f);
+        assert(ringTbl->chunkCount() == 8);
+        assert(ringStream.stats().chunksEvicted == 1);
+        auto r1 = aggRq.refresh();
+        auto f1 = fltRq.refresh();
+        assert(r1.reusedChunks == 7 && r1.recomputedChunks == 1);
+        assert(f1.reusedChunks == 7 && f1.recomputedChunks == 1);
+        // Check group 0 count = 8 * (4096/8) = 4096 and sum = (2+3+4+5+6+7+8+10) * 512 = 45 * 512 = 23040
+        double sumCh0 = 0.0;
+        for (size_t i = 0; i < r1.table->rowCount(); ++i) {
+            if (r1.table->getCell({0, static_cast<uint32_t>(i)}, 0).i64 == 0) {
+                sumCh0 = r1.table->getCell({0, static_cast<uint32_t>(i)}, 2).f64;
+            }
+        }
+        assert(std::abs(sumCh0 - 23040.0) < 1e-3);
+
+        // Single-chunk packChunkInto into fixed ring slot
+        PackSpec oneSpec{PackLayout::AoS, {{"val", -1, PackDtype::F32}}, 4};
+        std::vector<float> slotBuf(kChunkRows, 0.0f);
+        auto snapRing = ringTbl->snapshot();
+        auto pk = packChunkInto(*snapRing, 7, oneSpec, slotBuf.data(), slotBuf.size() * sizeof(float));
+        assert(pk.ok && pk.rowsPacked == kChunkRows && pk.chunksTouched == 1);
+        assert(std::abs(slotBuf[0] - 10.0f) < 1e-5f);
+
+        // Cross-table refreshFromSnapshot must never collide on chunkId
+        auto tblA = std::make_shared<Table>(ringTbl->schema().columns);
+        auto tblB = std::make_shared<Table>(ringTbl->schema().columns);
+        std::array<ScalarValue, 2> rowA{ScalarValue::makeI32(0), ScalarValue::makeF32(100.0f)};
+        std::array<ScalarValue, 2> rowB{ScalarValue::makeI32(0), ScalarValue::makeF32(250.0f)};
+        tblA->appendRow(rowA);
+        tblB->appendRow(rowB);
+        tblB->appendRow(rowB);
+        QueryPlan detPlan;
+        detPlan.groupKeys.push_back(detPlan.exprs.col("ch"));
+        detPlan.groupAliases.push_back("ch");
+        detPlan.aggregates.push_back(AggSpec{AggSpec::Kind::Sum, "s", detPlan.exprs.col("val"), ColType::F64});
+        ReactiveQuery detRq(std::move(detPlan));
+        auto ra = detRq.refreshFromSnapshot(tblA->snapshot());
+        auto rb = detRq.refreshFromSnapshot(tblB->snapshot());
+        assert(ra.recomputedChunks == 1 && ra.reusedChunks == 0);
+        assert(rb.recomputedChunks == 1 && rb.reusedChunks == 0);
+        assert(std::abs(rb.table->getCell({0, 0}, 1).f64 - 500.0) < 1e-3);
+    }
 
     std::cout << "test_stream passed\n";
     return 0;

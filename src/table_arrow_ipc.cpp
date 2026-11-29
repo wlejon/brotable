@@ -578,7 +578,7 @@ bool decodeRecordBatchInto(const uint8_t* metaBuf, size_t metaSz, size_t rbPos,
             if (!outMutable->appendChunkDirect(std::move(chunk), outError)) return false;
         } else if (outFrozen) {
             TableSnapshot::FrozenChunk fc;
-            fc.chunkId = static_cast<uint64_t>(outFrozen->size() + 1);
+            fc.chunkId = allocGlobalChunkId();
             fc.dirtyVersion = versionTag;
             fc.rowCount = chunk.rowCount;
             fc.aliveCount = chunk.aliveCount;

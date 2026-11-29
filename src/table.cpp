@@ -1,9 +1,15 @@
 #include "brotable/table.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace brotable {
+
+uint64_t allocGlobalChunkId() noexcept {
+    static std::atomic<uint64_t> g_nextChunkId{1};
+    return g_nextChunkId.fetch_add(1, std::memory_order_relaxed);
+}
 
 namespace {
 
@@ -177,7 +183,7 @@ std::shared_ptr<Table> Table::fromSnapshot(const TableSnapshot& snap) {
     tbl->chunks_.reserve(snap.chunks.size());
     for (const auto& fc : snap.chunks) {
         TableChunk ch;
-        ch.chunkId = tbl->nextChunkId_++;
+        ch.chunkId = allocGlobalChunkId();
         ch.dirtyVersion = tbl->version_;
         ch.rowCount = fc.rowCount;
         ch.aliveCount = fc.aliveCount;
@@ -203,7 +209,7 @@ std::shared_ptr<Table> Table::fromSnapshot(const TableSnapshot& snap) {
 TableChunk& Table::ensureTailChunkForAppend() {
     if (chunks_.empty() || chunks_.back().rowCount >= kChunkRows) {
         TableChunk ch;
-        ch.chunkId = nextChunkId_++;
+        ch.chunkId = allocGlobalChunkId();
         ch.dirtyVersion = version_;
         ch.columns.reserve(schema_.size());
         for (const auto& def : schema_.columns) {
@@ -480,7 +486,7 @@ void Table::compact() {
 
     auto appendNewChunk = [&]() -> TableChunk& {
         TableChunk ch;
-        ch.chunkId = nextChunkId_++;
+        ch.chunkId = allocGlobalChunkId();
         ch.dirtyVersion = version_;
         ch.columns.reserve(nCols);
         for (const auto& def : schema_.columns) {
@@ -687,7 +693,7 @@ bool Table::restoreRow(RowLoc loc, std::span<const ScalarValue> values) {
     if (loc.rowIdx >= kChunkRows) return false;
     while (chunks_.size() <= loc.chunkIdx) {
         TableChunk ch;
-        ch.chunkId = nextChunkId_++;
+        ch.chunkId = allocGlobalChunkId();
         ch.dirtyVersion = version_;
         ch.columns.reserve(schema_.size());
         for (const auto& def : schema_.columns) {
@@ -772,7 +778,7 @@ bool Table::appendChunkDirect(TableChunk&& chunk, std::string* outError) {
     ++version_;
     ++structureVersion_;
     const uint32_t chunkIdx = static_cast<uint32_t>(chunks_.size());
-    chunk.chunkId = nextChunkId_++;
+    chunk.chunkId = allocGlobalChunkId();
     chunk.dirtyVersion = version_;
     totalAliveRows_ += chunk.aliveCount;
     chunks_.push_back(std::move(chunk));
