@@ -916,7 +916,7 @@ std::shared_ptr<Table> loadArrowIpcFile(const std::string& path, std::string* ou
     }
     int32_t footerLen = 0;
     std::memcpy(&footerLen, buf.data() + buf.size() - 10, 4);
-    const size_t streamEnd = buf.size() - 10 - static_cast<size_t>(std::max(0, footerLen));
+    const size_t streamEnd = buf.size() - 10 - static_cast<size_t>((std::max)(0, footerLen));
     std::shared_ptr<Table> tbl;
     if (!decodeArrowStreamMessages(buf.data() + 8, streamEnd - 8, nullptr, &tbl, nullptr, outError)) {
         return nullptr;
