@@ -137,7 +137,9 @@ bool GraphIndex::buildFromSnapshot(const TableSnapshot& edgeSnap, std::string* o
         }
     }
 
+    useDenseMap_ = false;
     denseToId_.clear();
+    denseIdMap_.clear();
     idToDense_.clear();
     outOffsets_.clear();
     outEdges_.clear();
@@ -156,13 +158,10 @@ bool GraphIndex::buildFromSnapshot(const TableSnapshot& edgeSnap, std::string* o
         double w = 1.0;
     };
     std::vector<RawEdge> raw;
-    raw.reserve(edgeSnap.rowCount());
+    raw.reserve(edgeSnap.rowCount() * (opts_.directed ? 1u : 2u));
 
-    auto internVertex = [&](int64_t id) -> uint32_t {
-        auto [it, inserted] = idToDense_.emplace(id, static_cast<uint32_t>(denseToId_.size()));
-        if (inserted) denseToId_.push_back(id);
-        return it->second;
-    };
+    int64_t minId = std::numeric_limits<int64_t>::max();
+    int64_t maxId = std::numeric_limits<int64_t>::min();
 
     for (size_t ci = 0; ci < edgeSnap.chunks.size(); ++ci) {
         const auto& fc = edgeSnap.chunks[ci];
@@ -174,15 +173,48 @@ bool GraphIndex::buildFromSnapshot(const TableSnapshot& edgeSnap, std::string* o
             if (!fc.isAlive(r)) continue;
             int64_t uId = 0, vId = 0;
             if (!readNodeId(sc, r, uId) || !readNodeId(dc, r, vId)) continue;
-            uint32_t u = internVertex(uId);
-            uint32_t v = internVertex(vId);
+            minId = std::min(minId, std::min(uId, vId));
+            maxId = std::max(maxId, std::max(uId, vId));
             double w = readWeight(wc, r);
             RowLoc loc{static_cast<uint32_t>(ci), r};
-            raw.push_back(RawEdge{u, v, uId, vId, loc, w});
-            if (!opts_.directed && u != v) {
-                raw.push_back(RawEdge{v, u, vId, uId, loc, w});
+            raw.push_back(RawEdge{0, 0, uId, vId, loc, w});
+            if (!opts_.directed && uId != vId) {
+                raw.push_back(RawEdge{0, 0, vId, uId, loc, w});
             }
             ++edgeCount_;
+        }
+    }
+
+    if (!raw.empty() && minId >= 0 &&
+        maxId <= std::max<int64_t>(4096, 4 * static_cast<int64_t>(raw.size()))) {
+        useDenseMap_ = true;
+        denseIdMap_.assign(static_cast<size_t>(maxId) + 1, kInvalidDense);
+        denseToId_.reserve(std::min<size_t>(raw.size() * 2, static_cast<size_t>(maxId) + 1));
+        for (RawEdge& e : raw) {
+            const size_t ui = static_cast<size_t>(e.uId);
+            if (denseIdMap_[ui] == kInvalidDense) {
+                denseIdMap_[ui] = static_cast<uint32_t>(denseToId_.size());
+                denseToId_.push_back(e.uId);
+            }
+            e.u = denseIdMap_[ui];
+
+            const size_t vi = static_cast<size_t>(e.vId);
+            if (denseIdMap_[vi] == kInvalidDense) {
+                denseIdMap_[vi] = static_cast<uint32_t>(denseToId_.size());
+                denseToId_.push_back(e.vId);
+            }
+            e.v = denseIdMap_[vi];
+        }
+    } else if (!raw.empty()) {
+        idToDense_.reserve(raw.size());
+        auto internVertex = [&](int64_t id) -> uint32_t {
+            auto [it, inserted] = idToDense_.emplace(id, static_cast<uint32_t>(denseToId_.size()));
+            if (inserted) denseToId_.push_back(id);
+            return it->second;
+        };
+        for (RawEdge& e : raw) {
+            e.u = internVertex(e.uId);
+            e.v = internVertex(e.vId);
         }
     }
 
@@ -220,18 +252,16 @@ bool GraphIndex::buildFromSnapshot(const TableSnapshot& edgeSnap, std::string* o
 }
 
 std::span<const EdgeRef> GraphIndex::neighborsOut(int64_t id) const {
-    auto it = idToDense_.find(id);
-    if (it == idToDense_.end()) return {};
-    const uint32_t u = it->second;
+    const uint32_t u = findDense(id);
+    if (u == kInvalidDense) return {};
     return std::span<const EdgeRef>(outEdges_.data() + outOffsets_[u],
                                     outOffsets_[u + 1] - outOffsets_[u]);
 }
 
 std::span<const EdgeRef> GraphIndex::neighborsIn(int64_t id) const {
     if (!opts_.buildReverse) return {};
-    auto it = idToDense_.find(id);
-    if (it == idToDense_.end()) return {};
-    const uint32_t v = it->second;
+    const uint32_t v = findDense(id);
+    if (v == kInvalidDense) return {};
     return std::span<const EdgeRef>(inEdges_.data() + inOffsets_[v],
                                     inOffsets_[v + 1] - inOffsets_[v]);
 }
@@ -249,9 +279,8 @@ TraversalResult GraphIndex::bfs(std::span<const int64_t> roots,
     std::vector<int64_t> parent(n, 0);
 
     for (int64_t rid : roots) {
-        auto it = idToDense_.find(rid);
-        if (it == idToDense_.end()) continue;
-        const uint32_t u = it->second;
+        const uint32_t u = findDense(rid);
+        if (u == kInvalidDense) continue;
         if (visited[u]) continue;
         visited[u] = 1;
         depth[u] = 0;
@@ -289,12 +318,9 @@ TraversalResult GraphIndex::bfs(std::span<const int64_t> roots,
 
 PathResult GraphIndex::shortestPath(int64_t src, int64_t dst, bool weighted) const {
     PathResult res;
-    auto itS = idToDense_.find(src);
-    auto itT = idToDense_.find(dst);
-    if (itS == idToDense_.end() || itT == idToDense_.end()) return res;
-
-    const uint32_t s = itS->second;
-    const uint32_t t = itT->second;
+    const uint32_t s = findDense(src);
+    const uint32_t t = findDense(dst);
+    if (s == kInvalidDense || t == kInvalidDense) return res;
     if (s == t) {
         res.found = true;
         res.nodes = {src};
@@ -422,10 +448,12 @@ ComponentResult GraphIndex::connectedComponents(bool weaklyConnected) const {
     std::vector<int32_t> index(n, -1), lowlink(n, 0);
     std::vector<uint8_t> onStack(n, 0);
     std::vector<uint32_t> sccStack;
+    sccStack.reserve(std::min<size_t>(n, 4096));
     int32_t nextIdx = 0;
 
     struct Frame { uint32_t u; uint32_t ei; };
     std::vector<Frame> callStack;
+    callStack.reserve(std::min<size_t>(n, 4096));
 
     for (uint32_t root = 0; root < n; ++root) {
         if (index[root] != -1) continue;
@@ -479,8 +507,8 @@ DominatorResult GraphIndex::dominators(int64_t root,
                                        std::string_view selfWeightCol) const {
     DominatorResult res;
     res.root = root;
-    auto itR = idToDense_.find(root);
-    if (itR == idToDense_.end()) return res;
+    const uint32_t rootDense = findDense(root);
+    if (rootDense == kInvalidDense) return res;
 
     const size_t n = denseToId_.size();
     // 1. Collect reachable subgraph from root via iterative DFS postorder.
@@ -489,8 +517,9 @@ DominatorResult GraphIndex::dominators(int64_t root,
     postOrder.reserve(n);
     struct DfsFrame { uint32_t u; uint32_t ei; };
     std::vector<DfsFrame> stk;
-    seen[itR->second] = 1;
-    stk.push_back({itR->second, outOffsets_[itR->second]});
+    stk.reserve(std::min<size_t>(n, 4096));
+    seen[rootDense] = 1;
+    stk.push_back({rootDense, outOffsets_[rootDense]});
     while (!stk.empty()) {
         auto& f = stk.back();
         if (f.ei < outOffsets_[f.u + 1]) {
@@ -515,14 +544,24 @@ DominatorResult GraphIndex::dominators(int64_t root,
         denseToRpo[d] = static_cast<int32_t>(i);
     }
 
-    // Build reachable predecessors in RPO space (even when buildReverse == false).
-    std::vector<std::vector<uint32_t>> preds(m);
+    // Build flat CSR reachable predecessors in RPO space (avoids m heap vectors).
+    std::vector<uint32_t> predOffsets(m + 1, 0);
     for (uint32_t ru = 0; ru < m; ++ru) {
         const uint32_t du = rpoToDense[ru];
         for (uint32_t ei = outOffsets_[du]; ei < outOffsets_[du + 1]; ++ei) {
-            int32_t rv = denseToRpo[outTargetDense_[ei]];
+            const int32_t rv = denseToRpo[outTargetDense_[ei]];
+            if (rv > 0) ++predOffsets[static_cast<size_t>(rv) + 1];
+        }
+    }
+    for (uint32_t i = 0; i < m; ++i) predOffsets[i + 1] += predOffsets[i];
+    std::vector<uint32_t> predNodes(predOffsets[m]);
+    std::vector<uint32_t> predCursor = predOffsets;
+    for (uint32_t ru = 0; ru < m; ++ru) {
+        const uint32_t du = rpoToDense[ru];
+        for (uint32_t ei = outOffsets_[du]; ei < outOffsets_[du + 1]; ++ei) {
+            const int32_t rv = denseToRpo[outTargetDense_[ei]];
             if (rv > 0) {  // ignore edges back to root (ru==0) for predecessor list
-                preds[static_cast<size_t>(rv)].push_back(ru);
+                predNodes[predCursor[static_cast<size_t>(rv)]++] = ru;
             }
         }
     }
@@ -545,7 +584,9 @@ DominatorResult GraphIndex::dominators(int64_t root,
         changed = false;
         for (uint32_t b = 1; b < m; ++b) {
             int32_t newIdom = -1;
-            for (uint32_t p : preds[b]) {
+            const uint32_t peEnd = predOffsets[b + 1];
+            for (uint32_t pe = predOffsets[b]; pe < peEnd; ++pe) {
+                const uint32_t p = predNodes[pe];
                 if (idomRpo[p] != -1) {
                     if (newIdom == -1) {
                         newIdom = static_cast<int32_t>(p);
@@ -575,9 +616,9 @@ DominatorResult GraphIndex::dominators(int64_t root,
                     if (!fc.isAlive(r)) continue;
                     int64_t nid = 0;
                     if (!readNodeId(ic, r, nid)) continue;
-                    auto itD = idToDense_.find(nid);
-                    if (itD == idToDense_.end()) continue;
-                    int32_t rpo = denseToRpo[itD->second];
+                    const uint32_t d = findDense(nid);
+                    if (d == kInvalidDense) continue;
+                    const int32_t rpo = denseToRpo[d];
                     if (rpo >= 0) {
                         selfW[static_cast<size_t>(rpo)] = readWeight(&wc, r);
                     }
@@ -643,8 +684,8 @@ std::vector<RowLoc> GraphIndex::subgraphEdges(std::span<const int64_t> nodeIds, 
     std::unordered_set<uint32_t> selected;
     selected.reserve(nodeIds.size());
     for (int64_t nid : nodeIds) {
-        auto it = idToDense_.find(nid);
-        if (it != idToDense_.end()) selected.insert(it->second);
+        const uint32_t d = findDense(nid);
+        if (d != kInvalidDense) selected.insert(d);
     }
 
     for (uint32_t u : selected) {

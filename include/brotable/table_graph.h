@@ -87,7 +87,7 @@ public:
     const GraphOptions& options() const { return opts_; }
     size_t nodeCount() const { return denseToId_.size(); }
     size_t edgeCount() const { return edgeCount_; }
-    bool hasNode(int64_t id) const { return idToDense_.find(id) != idToDense_.end(); }
+    bool hasNode(int64_t id) const noexcept { return findDense(id) != kInvalidDense; }
 
     std::span<const EdgeRef> neighborsOut(int64_t id) const;
     std::span<const EdgeRef> neighborsIn(int64_t id) const;
@@ -112,12 +112,26 @@ public:
     std::vector<RowLoc> subgraphEdges(std::span<const int64_t> nodeIds, bool induced = true) const;
 
 private:
+    static constexpr uint32_t kInvalidDense = UINT32_MAX;
+
+    uint32_t findDense(int64_t id) const noexcept {
+        if (useDenseMap_) {
+            if (id < 0) return kInvalidDense;
+            const size_t idx = static_cast<size_t>(id);
+            return idx < denseIdMap_.size() ? denseIdMap_[idx] : kInvalidDense;
+        }
+        auto it = idToDense_.find(id);
+        return it == idToDense_.end() ? kInvalidDense : it->second;
+    }
+
     bool buildFromSnapshot(const TableSnapshot& edgeSnap, std::string* outError);
 
     GraphOptions opts_;
     uint64_t builtVersion_ = 0;
     size_t edgeCount_ = 0;
+    bool useDenseMap_ = false;
     std::vector<int64_t> denseToId_;
+    std::vector<uint32_t> denseIdMap_;
     std::unordered_map<int64_t, uint32_t> idToDense_;
 
     // CSR adjacency using dense vertex indices inside denseNbrs_ alongside public EdgeRef spans.
