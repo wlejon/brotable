@@ -17,6 +17,10 @@ option(BROTABLE_BUILD_TESTS "Build the brotable test suite" ${PROJECT_IS_TOP_LEV
 option(BROTABLE_BUILD_BENCH "Build the brotable benchmark" ${PROJECT_IS_TOP_LEVEL})
 option(BROTABLE_BUILD_SHARED "Build the shared brotable library" OFF)
 option(BROTABLE_INSTALL "Enable CMake install targets" ${PROJECT_IS_TOP_LEVEL})
+# The bronze JavaScript API (bro.table), on by default only when brotable is
+# the top-level project: a library consuming brotable then never needs bronze
+# checked out. bro forces it ON.
+option(BROTABLE_ENABLE_API "Build the bronze JavaScript API (bro.table)" ${PROJECT_IS_TOP_LEVEL})
 
 set(_brotable_brass_from_dep OFF)
 if(NOT TARGET brass::brass AND NOT TARGET brass)
@@ -32,6 +36,17 @@ if(TARGET brass::brass)
     set(_brotable_brass_target brass::brass)
 else()
     set(_brotable_brass_target brass)
+endif()
+
+if(BROTABLE_ENABLE_API)
+    # bronze, the runtime the api binds, and brokernel's api, whose
+    # KernelBuffers bro.table packs columns into: an outer project's targets,
+    # else ../<name>, else the head of its main (cmake/bro_deps.cmake).
+    bro_dependency(bronze GITHUB wlejon/bronze TARGET bronze_runtime_shared
+                   OPTIONS BRONZE_BUILD_SHARED_RUNTIME=ON BRONZE_BUILD_TESTS=OFF)
+    bro_dependency(brokernel GITHUB wlejon/brokernel TARGET brokernel_api
+                   OPTIONS BROKERNEL_ENABLE_API=ON BROKERNEL_BUILD_TESTS=OFF
+                           BROKERNEL_BUILD_BENCH=OFF BROKERNEL_BUILD_TOOLS=OFF)
 endif()
 
 set(BROTABLE_SOURCES
@@ -85,6 +100,10 @@ elseif(UNIX)
 endif()
 target_compile_features(brotable PUBLIC cxx_std_20)
 
+if(BROTABLE_ENABLE_API)
+    add_subdirectory(src/api)
+endif()
+
 if(BROTABLE_BUILD_SHARED)
     add_library(brotable_shared SHARED ${BROTABLE_SOURCES})
     add_library(brotable::shared ALIAS brotable_shared)
@@ -123,8 +142,11 @@ if(BROTABLE_INSTALL)
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     )
 
+    # api.h is brotable_api's, which needs bronze's headers; the installed
+    # library is the engine alone.
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/brotable"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+        PATTERN "api.h" EXCLUDE)
 
     install(EXPORT brotableTargets
         FILE brotableTargets.cmake

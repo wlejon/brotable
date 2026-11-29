@@ -49,6 +49,12 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
+A top-level build also builds the JavaScript binding (below), which brings in bronze and brokernel (`../bronze`, `../brokernel`, else fetched); `-DBROTABLE_ENABLE_API=OFF` builds the engine alone.
+
+## JavaScript Binding (`brotable_api`)
+
+`src/api/` is `bro.table` for a [bronze](https://github.com/wlejon/bronze) host: `Table`, `TableSnapshot`, the expression/query builder, indexes, reactive queries, windows, timelines, graphs, streams, CSV/Parquet/Arrow IPC and `.brotable` IO, and columns packed into or viewed as brokernel `KernelBuffer`s (a GPU buffer on the thread's kernel device, `brokernel::api::gpuDevice`, else a host one). The host's half is [`include/brotable/api.h`](include/brotable/api.h): `installTable()` mounts it in a realm, `setPathResolver` resolves the paths a program names (each asked of bronze's access gate before a file is opened), `addExtension` adds members joining tables to the host's other values (bro adds `toTensor` / `fromTensor` this way), and `tableOf` / `snapshotOf` / `wrapTable` / `wrapSnapshot` move tables across the boundary. The shape a program sees is documented in bro's `docs/table-api.js`.
+
 ## Embedding & Packaging
 
 `brotable` installs CMake config files (`find_package(brotable CONFIG REQUIRED)`), a relocatable `pkg-config` file (`brotable.pc`), and an optional shared library (`-DBROTABLE_BUILD_SHARED=ON`).
