@@ -481,7 +481,8 @@ int32_t broTypeToParquetPhys(ColType t) {
         case ColType::Bool: return PQ_BOOLEAN;
         case ColType::I32: return PQ_INT32;
         case ColType::U32:
-        case ColType::I64: return PQ_INT64;
+        case ColType::I64:
+        case ColType::U64: return PQ_INT64;
         case ColType::F32: return PQ_FLOAT;
         case ColType::F64: return PQ_DOUBLE;
         case ColType::Dict:

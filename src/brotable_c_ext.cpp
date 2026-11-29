@@ -627,4 +627,89 @@ BROTABLE_API bt_table_t* bt_table_from_arrow_stream(struct ArrowArrayStream* str
     return wrap_table(std::move(tbl));
 }
 
+/* ── Apache Arrow IPC Stream & File Format ───────────────────────────────── */
+
+BROTABLE_API bool bt_serialize_arrow_ipc(const bt_snapshot_t* snap,
+                                         uint8_t** out_buf, size_t* out_size,
+                                         char* err_buf, size_t err_cap) {
+    if (!snap || !snap->snap || !out_buf || !out_size) {
+        copy_str("invalid Arrow IPC arguments", err_buf, err_cap);
+        return false;
+    }
+    std::vector<uint8_t> bytes;
+    std::string err;
+    if (!brotable::serializeArrowIpcStream(*snap->snap, bytes, &err)) {
+        copy_str(err, err_buf, err_cap);
+        return false;
+    }
+    uint8_t* heap = static_cast<uint8_t*>(std::malloc(bytes.size()));
+    if (!heap && !bytes.empty()) {
+        copy_str("out of memory", err_buf, err_cap);
+        return false;
+    }
+    if (!bytes.empty()) std::memcpy(heap, bytes.data(), bytes.size());
+    *out_buf = heap;
+    *out_size = bytes.size();
+    return true;
+}
+
+BROTABLE_API void bt_free_bytes(void* ptr) {
+    std::free(ptr);
+}
+
+BROTABLE_API bt_table_t* bt_deserialize_arrow_ipc(const uint8_t* data, size_t size,
+                                                  char* err_buf, size_t err_cap) {
+    std::shared_ptr<brotable::Table> tbl;
+    std::string err;
+    if (!brotable::deserializeArrowIpcStream(data, size, tbl, &err)) {
+        copy_str(err, err_buf, err_cap);
+        return nullptr;
+    }
+    return wrap_table(std::move(tbl));
+}
+
+BROTABLE_API bool bt_save_arrow_ipc_file(const bt_snapshot_t* snap, const char* path,
+                                         char* err_buf, size_t err_cap) {
+    if (!snap || !snap->snap || !path) {
+        copy_str("null snapshot or path", err_buf, err_cap);
+        return false;
+    }
+    std::string err;
+    const bool ok = brotable::saveArrowIpcFile(*snap->snap, path, &err);
+    if (!ok) copy_str(err, err_buf, err_cap);
+    return ok;
+}
+
+BROTABLE_API bt_table_t* bt_load_arrow_ipc_file(const char* path,
+                                                char* err_buf, size_t err_cap) {
+    if (!path) {
+        copy_str("null path", err_buf, err_cap);
+        return nullptr;
+    }
+    std::string err;
+    auto tbl = brotable::loadArrowIpcFile(path, &err);
+    if (!tbl) {
+        copy_str(err, err_buf, err_cap);
+        return nullptr;
+    }
+    return wrap_table(std::move(tbl));
+}
+
+BROTABLE_API bt_snapshot_t* bt_mmap_arrow_ipc_file(const char* path,
+                                                   char* err_buf, size_t err_cap) {
+    if (!path) {
+        copy_str("null path", err_buf, err_cap);
+        return nullptr;
+    }
+    std::string err;
+    auto snap = brotable::mmapArrowIpcFile(path, &err);
+    if (!snap) {
+        copy_str(err, err_buf, err_cap);
+        return nullptr;
+    }
+    auto* wrap = new bt_snapshot_t();
+    wrap->snap = std::move(snap);
+    return wrap;
+}
+
 }  // extern "C"

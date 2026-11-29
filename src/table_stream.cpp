@@ -58,6 +58,7 @@ inline double readColAsDouble(const ColumnChunk& col, uint32_t row) {
         case ColType::U32:
         case ColType::Dict: return static_cast<double>(col.as<uint32_t>()[row]);
         case ColType::I64: return static_cast<double>(col.as<int64_t>()[row]);
+        case ColType::U64: return static_cast<double>(col.as<uint64_t>()[row]);
         case ColType::F32: return static_cast<double>(col.as<float>()[row]);
         case ColType::F64: return col.as<double>()[row];
         case ColType::Bool: return col.as<uint8_t>()[row] ? 1.0 : 0.0;

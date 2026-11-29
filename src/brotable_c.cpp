@@ -482,6 +482,19 @@ BROTABLE_API bt_reactive_t* bt_reactive_create(bt_table_t* table, const bt_plan_
     }
 }
 
+BROTABLE_API bt_reactive_t* bt_reactive_create_detached(const bt_plan_t* plan,
+                                                        const bt_exec_options_t* opts) {
+    if (!plan) return nullptr;
+    try {
+        auto h = std::make_unique<bt_reactive_t>();
+        h->rq = std::make_unique<brotable::ReactiveQuery>(
+            plan->plan, to_cpp_exec_opts(opts));
+        return h.release();
+    } catch (...) {
+        return nullptr;
+    }
+}
+
 BROTABLE_API void bt_reactive_destroy(bt_reactive_t* rq) {
     delete rq;
 }
@@ -490,21 +503,39 @@ BROTABLE_API bool bt_reactive_is_dirty(const bt_reactive_t* rq) {
     return (rq && rq->rq) ? rq->rq->isDirty() : false;
 }
 
+namespace {
+const bt_table_t* finish_reactive_result(bt_reactive_t* rq,
+                                         const brotable::ReactiveRefreshResult& r,
+                                         bt_refresh_stats_t* out_stats) {
+    rq->table_view.table = r.table;
+    if (out_stats) {
+        out_stats->changed = r.changed;
+        out_stats->version = r.version;
+        out_stats->recomputed_chunks = r.recomputedChunks;
+        out_stats->reused_chunks = r.reusedChunks;
+        out_stats->used_incremental_agg = r.usedIncrementalAgg;
+        out_stats->used_incremental_join = r.usedIncrementalJoin;
+    }
+    return rq->table_view.table ? &rq->table_view : nullptr;
+}
+}  // namespace
+
 BROTABLE_API const bt_table_t* bt_reactive_refresh(bt_reactive_t* rq,
                                                    bt_refresh_stats_t* out_stats) {
     if (!rq || !rq->rq) return nullptr;
     try {
-        auto r = rq->rq->refresh();
-        rq->table_view.table = r.table;
-        if (out_stats) {
-            out_stats->changed = r.changed;
-            out_stats->version = r.version;
-            out_stats->recomputed_chunks = r.recomputedChunks;
-            out_stats->reused_chunks = r.reusedChunks;
-            out_stats->used_incremental_agg = r.usedIncrementalAgg;
-            out_stats->used_incremental_join = r.usedIncrementalJoin;
-        }
-        return rq->table_view.table ? &rq->table_view : nullptr;
+        return finish_reactive_result(rq, rq->rq->refresh(), out_stats);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+BROTABLE_API const bt_table_t* bt_reactive_refresh_snapshot(bt_reactive_t* rq,
+                                                            const bt_snapshot_t* snap,
+                                                            bt_refresh_stats_t* out_stats) {
+    if (!rq || !rq->rq || !snap || !snap->snap) return nullptr;
+    try {
+        return finish_reactive_result(rq, rq->rq->refreshFromSnapshot(snap->snap), out_stats);
     } catch (...) {
         return nullptr;
     }

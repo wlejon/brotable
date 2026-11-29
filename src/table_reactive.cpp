@@ -2,6 +2,7 @@
 
 #include "brotable/query_eval.h"
 #include "brotable/query_jit.h"
+#include "brotable/query_window.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -40,8 +41,12 @@ std::vector<ColumnDef> buildAggOutputSchema(const QueryPlan& plan) {
 ReactiveQuery::ReactiveQuery(std::shared_ptr<Table> table, QueryPlan plan, ExecOptions opts)
     : table_(std::move(table)), plan_(std::move(plan)), opts_(opts) {}
 
+ReactiveQuery::ReactiveQuery(QueryPlan plan, ExecOptions opts)
+    : plan_(std::move(plan)), opts_(opts) {}
+
 bool ReactiveQuery::isDirty() const {
-    return !lastResult_ || !table_ || table_->version() != lastVersion_;
+    if (!table_) return !lastResult_;
+    return !lastResult_ || table_->version() != lastVersion_;
 }
 
 ReactiveRefreshResult ReactiveQuery::refreshIncrementalAgg(const std::shared_ptr<const TableSnapshot>& snap,
@@ -234,6 +239,7 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalAgg(const std::shared_ptr
     lastResult_ = finalizeGroupedRowsImpl(boundPlan, *snap, std::move(outSchema), std::move(outRows));
     lastVersion_ = snap->version;
     lastStructureVersion_ = snap->structureVersion;
+    lastSnapPtr_ = snap.get();
 
     out.table = lastResult_;
     out.changed = true;
@@ -354,6 +360,7 @@ ReactiveRefreshResult ReactiveQuery::refreshIncrementalJoin(const std::shared_pt
     lastResult_ = buildTableFromMatchPairsImpl(boundPlan, *snap, allPairs);
     lastVersion_ = snap->version;
     lastStructureVersion_ = snap->structureVersion;
+    lastSnapPtr_ = snap.get();
 
     out.table = lastResult_;
     out.changed = true;
@@ -376,7 +383,38 @@ ReactiveRefreshResult ReactiveQuery::refresh() {
         return out;
     }
 
-    auto snap = table_->snapshot();
+    return refreshFromSnapshot(table_->snapshot());
+}
+
+ReactiveRefreshResult ReactiveQuery::refreshFromSnapshot(
+    const std::shared_ptr<const TableSnapshot>& snap) {
+    ReactiveRefreshResult out;
+    if (!snap) return out;
+
+    if (lastResult_ && snap.get() == lastSnapPtr_ && snap->version == lastVersion_) {
+        out.table = lastResult_;
+        out.changed = false;
+        out.version = snap->version;
+        out.recomputedChunks = 0;
+        out.reusedChunks = cache_.size();
+        return out;
+    }
+
+    if (!plan_.windows.empty()) {
+        QueryExecResult qr = executeQuery(*snap, plan_, opts_);
+        lastResult_ = qr.table ? qr.table : std::make_shared<Table>();
+        lastVersion_ = snap->version;
+        lastStructureVersion_ = snap->structureVersion;
+        lastSnapPtr_ = snap.get();
+        cache_.clear();
+        out.recomputedChunks = snap->chunks.size();
+        out.reusedChunks = 0;
+        out.table = lastResult_;
+        out.changed = true;
+        out.version = snap->version;
+        return out;
+    }
+
     QueryPlan boundPlan = plan_;
     std::string err;
     if (!boundPlan.bound && !bindQueryPlan(boundPlan, *snap, err)) {
@@ -391,6 +429,7 @@ ReactiveRefreshResult ReactiveQuery::refresh() {
         lastResult_ = qr.table ? qr.table : std::make_shared<Table>();
         lastVersion_ = snap->version;
         lastStructureVersion_ = snap->structureVersion;
+        lastSnapPtr_ = snap.get();
         cache_.clear();
         out.recomputedChunks = snap->chunks.size();
         out.reusedChunks = 0;
@@ -420,6 +459,7 @@ ReactiveRefreshResult ReactiveQuery::refresh() {
         lastResult_ = qr.table ? qr.table : std::make_shared<Table>();
         lastVersion_ = snap->version;
         lastStructureVersion_ = snap->structureVersion;
+        lastSnapPtr_ = snap.get();
         cache_.clear();
         out.recomputedChunks = snap->chunks.size();
         out.reusedChunks = 0;
@@ -465,6 +505,7 @@ ReactiveRefreshResult ReactiveQuery::refresh() {
     lastResult_ = finishPlanFromLeftMatchesImpl(boundPlan, *snap, leftMatches, nullptr, opts_.useParallel);
     lastVersion_ = snap->version;
     lastStructureVersion_ = snap->structureVersion;
+    lastSnapPtr_ = snap.get();
 
     out.table = lastResult_;
     out.changed = true;

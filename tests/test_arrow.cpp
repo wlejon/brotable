@@ -78,9 +78,13 @@ int main() {
     assert(roundTrip->getCell(loc, 5).str == "row_4999");
 
     // 3. Numeric-only stream zero-copy ownership test (all chunks <= 4096, 0 nulls)
-    Table numTbl({{"a", ColType::I32}, {"b", ColType::F64}});
+    Table numTbl({{"a", ColType::I32}, {"b", ColType::F64}, {"addr", ColType::U64}});
     for (int i = 0; i < 100; ++i) {
-        std::array<ScalarValue, 2> r{ScalarValue::makeI32(i), ScalarValue::makeF64(i * 1.5)};
+        std::array<ScalarValue, 3> r{
+            ScalarValue::makeI32(i),
+            ScalarValue::makeF64(i * 1.5),
+            ScalarValue::makeU64(0xCAFE000000000000ULL + static_cast<uint64_t>(i)),
+        };
         numTbl.appendRow(r);
     }
     auto numSnap = numTbl.snapshot();
@@ -91,7 +95,9 @@ int main() {
     // Verify imported ColumnChunk directly shares mapped numeric pointer from ArrowArray!
     auto zcSnap = zcRoundTrip->snapshot();
     assert(zcSnap->chunks[0].columns[0]->isMapped());
+    assert(zcSnap->chunks[0].columns[2]->isMapped());
     assert(zcSnap->chunks[0].columns[0]->rawData() == numSnap->chunks[0].columns[0]->rawData());
+    assert(zcSnap->getCell(2, 0, 7).u64 == 0xCAFE000000000007ULL);
 
     std::cout << "test_arrow passed\n";
     return 0;

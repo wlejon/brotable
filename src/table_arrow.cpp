@@ -18,6 +18,7 @@ const char* colTypeToArrowFormat(ColType t) {
         case ColType::I32: return "i";
         case ColType::U32: return "I";
         case ColType::I64: return "l";
+        case ColType::U64: return "L";
         case ColType::F32: return "f";
         case ColType::F64: return "g";
         case ColType::Bool: return "b";
@@ -38,6 +39,7 @@ bool arrowFormatToColType(const char* fmt, bool hasDict, ColType& out) {
     if (std::strcmp(fmt, "i") == 0) { out = ColType::I32; return true; }
     if (std::strcmp(fmt, "I") == 0) { out = ColType::U32; return true; }
     if (std::strcmp(fmt, "l") == 0) { out = ColType::I64; return true; }
+    if (std::strcmp(fmt, "L") == 0) { out = ColType::U64; return true; }
     if (std::strcmp(fmt, "f") == 0) { out = ColType::F32; return true; }
     if (std::strcmp(fmt, "g") == 0) { out = ColType::F64; return true; }
     if (std::strcmp(fmt, "b") == 0) { out = ColType::Bool; return true; }
@@ -47,7 +49,7 @@ bool arrowFormatToColType(const char* fmt, bool hasDict, ColType& out) {
 
 bool isNumericZeroCopyType(ColType t) {
     return t == ColType::I32 || t == ColType::U32 || t == ColType::I64 ||
-           t == ColType::F32 || t == ColType::F64;
+           t == ColType::U64 || t == ColType::F32 || t == ColType::F64;
 }
 
 // ── Schema Release Helpers ──────────────────────────────────────────────────

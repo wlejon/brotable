@@ -3,8 +3,13 @@
 #include "brotable/query_exec.h"
 #include "brotable/query_ir.h"
 #include "brotable/query_jit.h"
+#include "brotable/query_window.h"
 #include "brotable/table.h"
+#include "brotable/table_arrow_ipc.h"
+#include "brotable/table_graph.h"
 #include "brotable/table_io.h"
+#include "brotable/table_stream.h"
+#include "brotable/table_timeline.h"
 
 #include <chrono>
 #include <cstdio>
@@ -225,6 +230,111 @@ int main() {
         mapped.reset();
         std::error_code ec;
         std::filesystem::remove(tmp, ec);
+    }
+
+    // 7. 5-Pillar Frame-Budget Benchmarks (50K-100K scale)
+    {
+        constexpr size_t kNodes = 50000;
+        Table nodeTbl({{"id", ColType::U64}, {"bytes", ColType::F64}});
+        Table edgeTbl({{"src", ColType::U64}, {"dst", ColType::U64}, {"w", ColType::F64}});
+        std::vector<uint64_t> nIds(kNodes);
+        std::vector<double> nBytes(kNodes);
+        for (size_t i = 0; i < kNodes; ++i) {
+            nIds[i] = i;
+            nBytes[i] = 64.0 + static_cast<double>((i * 13) % 512);
+        }
+        const void* nPtrs[2] = {nIds.data(), nBytes.data()};
+        nodeTbl.appendTypedBatch(kNodes, nPtrs);
+
+        std::vector<uint64_t> srcs(kNodes - 1), dsts(kNodes - 1);
+        std::vector<double> ws(kNodes - 1, 1.0);
+        for (size_t i = 1; i < kNodes; ++i) {
+            srcs[i - 1] = i / 3;
+            dsts[i - 1] = i;
+        }
+        const void* ePtrs[3] = {srcs.data(), dsts.data(), ws.data()};
+        edgeTbl.appendTypedBatch(kNodes - 1, ePtrs);
+
+        auto eSnap = edgeTbl.snapshot();
+        auto nSnap = nodeTbl.snapshot();
+        const double csrMs = measureMs(5, [&]() {
+            auto g = GraphIndex::build(*eSnap);
+            (void)g;
+        });
+        auto g = GraphIndex::build(*eSnap);
+        const double domMs = measureMs(5, [&]() {
+            auto d = g->dominators(0, nSnap.get(), "id", "bytes");
+            (void)d;
+        });
+        printBench("GraphIndex CSR build (50K edges)", csrMs, static_cast<double>(kNodes - 1));
+        printBench("Dominators + retained (50K nodes)", domMs, static_cast<double>(kNodes));
+
+        // Window + BufferPacker + Arrow IPC over 100K rows
+        constexpr size_t kStreamRows = 100000;
+        Table wTbl({{"part", ColType::I32}, {"t", ColType::I64}, {"v", ColType::F64},
+                    {"x", ColType::F32}, {"y", ColType::F32}, {"z", ColType::F32}});
+        std::vector<int32_t> ps(kStreamRows);
+        std::vector<int64_t> ts(kStreamRows);
+        std::vector<double> vs(kStreamRows);
+        std::vector<float> xs(kStreamRows), ys(kStreamRows), zs(kStreamRows);
+        for (size_t i = 0; i < kStreamRows; ++i) {
+            ps[i] = static_cast<int32_t>(i & 7);
+            ts[i] = static_cast<int64_t>(i);
+            vs[i] = static_cast<double>(i % 100);
+            xs[i] = static_cast<float>(i & 255);
+            ys[i] = static_cast<float>((i * 3) & 255);
+            zs[i] = static_cast<float>((i * 7) & 255);
+        }
+        const void* wPtrs[6] = {ps.data(), ts.data(), vs.data(), xs.data(), ys.data(), zs.data()};
+        wTbl.appendTypedBatch(kStreamRows, wPtrs);
+        auto wSnap = wTbl.snapshot();
+
+        WindowSpec winSpec;
+        winSpec.op = WindowOp::RollingAvg;
+        winSpec.alias = "ravg";
+        winSpec.inputCol = "v";
+        winSpec.partitionBy = {"part"};
+        winSpec.orderBy = {{"t", false}};
+        winSpec.framePreceding = 16;
+        std::vector<WindowSpec> wSpecs{winSpec};
+        const double winMs = measureMs(3, [&]() {
+            auto res = evaluateWindows(*wSnap, wSpecs);
+            (void)res;
+        });
+        printBench("Partitioned RollingAvg (100K rows)", winMs, static_cast<double>(kStreamRows));
+
+        PackSpec pSpec;
+        pSpec.layout = PackLayout::AoS;
+        pSpec.aosStrideBytes = 16;
+        pSpec.fields = {{"x", -1, PackDtype::F32, 1.0, 0.0, 0},
+                        {"y", -1, PackDtype::F32, 1.0, 0.0, 4},
+                        {"z", -1, PackDtype::F32, 1.0, 0.0, 8}};
+        std::vector<uint8_t> gpuBuf(computePackedBytes(pSpec, kStreamRows));
+        const double packAllMs = measureMs(10, [&]() {
+            packSnapshotInto(*wSnap, pSpec, gpuBuf.data(), gpuBuf.size());
+        });
+        wTbl.updateCell({0, 10}, 3, ScalarValue::makeF32(99.0f));
+        auto wSnap2 = wTbl.snapshot();
+        const double packDirtyMs = measureMs(20, [&]() {
+            packDirtyChunksInto(*wSnap2, wSnap->version, pSpec, gpuBuf.data(), gpuBuf.size());
+        });
+        printBench("BufferPacker full AoS (100K rows)", packAllMs, static_cast<double>(kStreamRows));
+        printBench("BufferPacker dirty 1 chunk (100K)", packDirtyMs, static_cast<double>(kChunkRows));
+
+        const auto ipcPath = std::filesystem::temp_directory_path() / "brotable_bench_100k.arrow";
+        const auto tI0 = std::chrono::steady_clock::now();
+        saveArrowIpcFile(*wSnap, ipcPath.string());
+        const double saveIpcMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tI0).count();
+        const auto tM0 = std::chrono::steady_clock::now();
+        auto ipcSnap = mmapArrowIpcFile(ipcPath.string());
+        const double mmapIpcMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tM0).count();
+        ipcSnap.reset();
+        std::error_code ec;
+        std::filesystem::remove(ipcPath, ec);
+        printBench("Arrow IPC file save (100K rows)", saveIpcMs, static_cast<double>(kStreamRows));
+        printBench("Arrow IPC mmap zero-copy (100K)", mmapIpcMs, static_cast<double>(kStreamRows));
     }
 
     std::cout << "=== benchmark complete ===\n";

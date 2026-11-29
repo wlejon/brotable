@@ -26,6 +26,7 @@ inline Type mirStorageType(ColType t) {
     case ColType::Bool:
         return Type::i32();
     case ColType::I64:
+    case ColType::U64:
         return Type::i64();
     case ColType::F32:
         return Type::f32();
@@ -46,7 +47,7 @@ inline bool is32IntLike(ColType t) {
 }
 
 inline bool isUnsignedIntLike(ColType t) {
-    return t == ColType::U32 || t == ColType::Dict || t == ColType::Bool;
+    return t == ColType::U32 || t == ColType::U64 || t == ColType::Dict || t == ColType::Bool;
 }
 
 inline Value* buildTruthy(Builder& b, MirVal v) {
@@ -57,6 +58,7 @@ inline Value* buildTruthy(Builder& b, MirVal v) {
     case ColType::Dict:
         return b.build_ne(v.val, b.build_iconst_i32(0));
     case ColType::I64:
+    case ColType::U64:
         return b.build_ne(v.val, b.build_iconst_i64(0));
     case ColType::F32: {
         Value* ordered = b.build_eq(v.val, v.val);
@@ -312,6 +314,7 @@ private:
         case ColType::U32: return MirVal{b_.build_iconst_i32(static_cast<int32_t>(static_cast<uint32_t>(s.u64))), ColType::U32};
         case ColType::Dict: return MirVal{b_.build_iconst_i32(static_cast<int32_t>(static_cast<uint32_t>(s.u64))), ColType::Dict};
         case ColType::I64: return MirVal{b_.build_iconst_i64(s.i64), ColType::I64};
+        case ColType::U64: return MirVal{b_.build_iconst_i64(static_cast<int64_t>(s.u64)), ColType::U64};
         case ColType::F32: return MirVal{b_.build_fconst_f32(static_cast<float>(s.f64)), ColType::F32};
         case ColType::F64: return MirVal{b_.build_fconst_f64(s.f64), ColType::F64};
         case ColType::Bool: return MirVal{b_.build_iconst_i32((s.i64 != 0 || s.u64 != 0 || s.f64 != 0.0) ? 1 : 0), ColType::Bool};

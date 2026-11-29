@@ -22,10 +22,20 @@ int cmpScalar(const ScalarValue& a, const ScalarValue& b) {
         return 0;
     }
     if (colTypeIsFloat(a.type) || colTypeIsFloat(b.type)) {
-        double da = colTypeIsFloat(a.type) ? a.f64 : static_cast<double>(a.i64);
-        double db = colTypeIsFloat(b.type) ? b.f64 : static_cast<double>(b.i64);
+        double da = colTypeIsFloat(a.type) ? a.f64
+                                           : (colTypeIsUnsignedInt(a.type) ? static_cast<double>(a.u64)
+                                                                           : static_cast<double>(a.i64));
+        double db = colTypeIsFloat(b.type) ? b.f64
+                                           : (colTypeIsUnsignedInt(b.type) ? static_cast<double>(b.u64)
+                                                                           : static_cast<double>(b.i64));
         if (da < db) return -1;
         if (da > db) return 1;
+        return 0;
+    }
+    if ((a.type == ColType::U64 || a.type == ColType::U32) &&
+        (b.type == ColType::U64 || b.type == ColType::U32)) {
+        if (a.u64 < b.u64) return -1;
+        if (a.u64 > b.u64) return 1;
         return 0;
     }
     if (a.i64 < b.i64) return -1;

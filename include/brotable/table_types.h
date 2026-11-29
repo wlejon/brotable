@@ -24,6 +24,7 @@ enum class ColType : uint8_t {
     Bool,
     Dict,
     String,
+    U64,
 };
 
 struct ColumnDef {
@@ -82,6 +83,14 @@ struct ScalarValue {
         v.f64 = static_cast<double>(x);
         return v;
     }
+    static ScalarValue makeU64(uint64_t x) {
+        ScalarValue v;
+        v.type = ColType::U64;
+        v.u64 = x;
+        v.i64 = static_cast<int64_t>(x);
+        v.f64 = static_cast<double>(x);
+        return v;
+    }
     static ScalarValue makeF32(float x) {
         ScalarValue v;
         v.type = ColType::F32;
@@ -124,6 +133,7 @@ inline size_t colTypeElemSize(ColType t) {
     case ColType::I32: return 4;
     case ColType::U32: return 4;
     case ColType::I64: return 8;
+    case ColType::U64: return 8;
     case ColType::F32: return 4;
     case ColType::F64: return 8;
     case ColType::Bool: return 1;
@@ -142,7 +152,7 @@ inline bool colTypeIsSignedInt(ColType t) {
 }
 
 inline bool colTypeIsUnsignedInt(ColType t) {
-    return t == ColType::U32 || t == ColType::Bool || t == ColType::Dict;
+    return t == ColType::U32 || t == ColType::U64 || t == ColType::Bool || t == ColType::Dict;
 }
 
 inline bool colTypeIsInteger(ColType t) {
@@ -151,8 +161,8 @@ inline bool colTypeIsInteger(ColType t) {
 
 inline bool colTypeHasTypedArray(ColType t) {
     return t == ColType::I32 || t == ColType::U32 || t == ColType::I64 ||
-           t == ColType::F32 || t == ColType::F64 || t == ColType::Bool ||
-           t == ColType::Dict;
+           t == ColType::U64 || t == ColType::F32 || t == ColType::F64 ||
+           t == ColType::Bool || t == ColType::Dict;
 }
 
 inline const char* colTypeName(ColType t) {
@@ -160,6 +170,7 @@ inline const char* colTypeName(ColType t) {
     case ColType::I32: return "i32";
     case ColType::U32: return "u32";
     case ColType::I64: return "i64";
+    case ColType::U64: return "u64";
     case ColType::F32: return "f32";
     case ColType::F64: return "f64";
     case ColType::Bool: return "bool";
@@ -173,6 +184,7 @@ inline bool parseColType(std::string_view s, ColType& out) {
     if (s == "i32") { out = ColType::I32; return true; }
     if (s == "u32") { out = ColType::U32; return true; }
     if (s == "i64") { out = ColType::I64; return true; }
+    if (s == "u64") { out = ColType::U64; return true; }
     if (s == "f32") { out = ColType::F32; return true; }
     if (s == "f64") { out = ColType::F64; return true; }
     if (s == "bool") { out = ColType::Bool; return true; }

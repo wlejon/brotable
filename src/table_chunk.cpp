@@ -214,6 +214,7 @@ ScalarValue ColumnChunk::readCell(uint32_t row, const StringDictionary* dict) co
     case ColType::I32: return ScalarValue::makeI32(as<int32_t>()[row]);
     case ColType::U32: return ScalarValue::makeU32(as<uint32_t>()[row]);
     case ColType::I64: return ScalarValue::makeI64(as<int64_t>()[row]);
+    case ColType::U64: return ScalarValue::makeU64(as<uint64_t>()[row]);
     case ColType::F32: return ScalarValue::makeF32(as<float>()[row]);
     case ColType::F64: return ScalarValue::makeF64(as<double>()[row]);
     case ColType::Bool: return ScalarValue::makeBool(as<uint8_t>()[row] != 0);
@@ -251,6 +252,11 @@ void ColumnChunk::writeCell(uint32_t row, const ScalarValue& v, StringDictionary
         as<int64_t>()[row] = (v.type == ColType::F32 || v.type == ColType::F64)
                                  ? static_cast<int64_t>(v.f64)
                                  : v.i64;
+        break;
+    case ColType::U64:
+        as<uint64_t>()[row] = (v.type == ColType::F32 || v.type == ColType::F64)
+                                  ? static_cast<uint64_t>(v.f64)
+                                  : v.u64;
         break;
     case ColType::F32:
         as<float>()[row] = static_cast<float>(v.f64);

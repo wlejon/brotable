@@ -4,6 +4,7 @@
 #include "brotable/query_window.h"
 #include "brotable/table.h"
 #include "brotable/table_arrow.h"
+#include "brotable/table_arrow_ipc.h"
 #include "brotable/table_graph.h"
 #include "brotable/table_ingest_csv.h"
 #include "brotable/table_ingest_parquet.h"

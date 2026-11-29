@@ -22,6 +22,7 @@ bool scalarEqual(const ScalarValue& a, const ScalarValue& b) {
         case ColType::Bool:
             return a.i64 == b.i64;
         case ColType::U32:
+        case ColType::U64:
         case ColType::Dict:
             return a.u64 == b.u64 && a.str == b.str;
         case ColType::F32:

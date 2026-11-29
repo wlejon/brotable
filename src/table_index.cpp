@@ -232,6 +232,18 @@ bool HashIndex::scalarToKey(ColType colType, const ScalarValue& v,
         outKey = static_cast<uint64_t>(iv);
         return true;
     }
+    case ColType::U64: {
+        uint64_t uv = 0;
+        if (v.type == ColType::F32 || v.type == ColType::F64) {
+            if (!std::isfinite(v.f64) || v.f64 < 0.0 || v.f64 >= 18446744073709551616.0)
+                return false;
+            uv = static_cast<uint64_t>(v.f64);
+        } else {
+            uv = v.u64;
+        }
+        outKey = uv;
+        return true;
+    }
     case ColType::F32: {
         float fv = static_cast<float>(v.f64);
         if (std::isnan(fv)) return false;
@@ -273,7 +285,8 @@ uint64_t HashIndex::cellKey(const ColumnChunk& chunk, uint32_t row) {
     case ColType::Dict:
         return chunk.as<uint32_t>()[row];
     case ColType::I64:
-        return static_cast<uint64_t>(chunk.as<int64_t>()[row]);
+    case ColType::U64:
+        return chunk.as<uint64_t>()[row];
     case ColType::F32: {
         float fv = chunk.as<float>()[row];
         if (fv == 0.0f) fv = 0.0f;

@@ -83,7 +83,7 @@ std::vector<uint8_t> serializeSnapshotToParquetBytes(const TableSnapshot& snap,
                         int64_t i64 = static_cast<int64_t>(u);
                         const uint8_t* p = reinterpret_cast<const uint8_t*>(&i64);
                         plain.insert(plain.end(), p, p + 8);
-                    } else if (ct == ColType::I64 || ct == ColType::F64) {
+                    } else if (ct == ColType::I64 || ct == ColType::U64 || ct == ColType::F64) {
                         const uint8_t* p = col.rawData() + static_cast<size_t>(loc.rowIdx) * 8;
                         plain.insert(plain.end(), p, p + 8);
                     } else if (ct == ColType::Dict) {

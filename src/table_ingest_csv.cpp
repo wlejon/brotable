@@ -54,6 +54,14 @@ bool parseU32Token(std::string_view sv, uint32_t& out) {
     return res.ec == std::errc{} && res.ptr == end;
 }
 
+bool parseU64Token(std::string_view sv, uint64_t& out) {
+    if (sv.empty()) return false;
+    const char* begin = sv.data();
+    const char* end = begin + sv.size();
+    auto res = std::from_chars(begin, end, out, 10);
+    return res.ec == std::errc{} && res.ptr == end;
+}
+
 bool parseF64Token(std::string_view sv, double& out) {
     if (sv.empty()) return false;
     std::string tmp(sv);
@@ -415,6 +423,12 @@ private:
                     int64_t iv = 0;
                     ok = parseI64Token(sv, iv);
                     std::memcpy(colFixed_[c].data() + static_cast<size_t>(idx) * 8, &iv, 8);
+                    break;
+                }
+                case ColType::U64: {
+                    uint64_t uv = 0;
+                    ok = parseU64Token(sv, uv);
+                    std::memcpy(colFixed_[c].data() + static_cast<size_t>(idx) * 8, &uv, 8);
                     break;
                 }
                 case ColType::F32: {

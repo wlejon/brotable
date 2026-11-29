@@ -273,6 +273,47 @@ int main(void) {
     bt_snapshot_destroy(w_snap);
     bt_table_destroy(w_tbl);
 
+    /* 5. U64 + Detached snapshot ReactiveQuery + Arrow IPC stream/file */
+    bt_column_def_t u_cols[2] = {{"addr", BT_COL_U64}, {"bytes", BT_COL_F64}};
+    bt_table_t* u_tbl = bt_table_create(u_cols, 2);
+    for (uint64_t i = 0; i < 10; ++i) {
+        bt_value_t uv[2] = {bt_val_u64(0xCAFE000000000000ULL + i), bt_val_f64((double)(i + 1) * 8.0)};
+        bt_table_append_row(u_tbl, uv, 2, NULL);
+    }
+    bt_snapshot_t* u_snap = bt_table_snapshot(u_tbl);
+    bt_plan_t* drq_plan = bt_plan_create();
+    bt_plan_add_agg(drq_plan, BT_AGG_SUM, bt_plan_expr_col(drq_plan, "bytes", 0), "total_b");
+    bt_reactive_t* drq = bt_reactive_create_detached(drq_plan, NULL);
+    check(drq != NULL, "detached reactive create");
+    bt_refresh_stats_t rstats2 = {0};
+    const bt_table_t* rres = bt_reactive_refresh_snapshot(drq, u_snap, &rstats2);
+    check(rres != NULL && rstats2.changed && bt_table_row_count(rres) == 1, "detached reactive first");
+    bt_table_get_cell(rres, (bt_row_loc_t){0, 0}, 0, &cell_val);
+    check(approx(cell_val.f64, 440.0), "detached reactive sum == 440");
+
+    uint8_t* ipc_buf = NULL;
+    size_t ipc_sz = 0;
+    check(bt_serialize_arrow_ipc(u_snap, &ipc_buf, &ipc_sz, err_msg, sizeof(err_msg)),
+          "c serialize arrow ipc");
+    bt_table_t* ipc_tbl = bt_deserialize_arrow_ipc(ipc_buf, ipc_sz, err_msg, sizeof(err_msg));
+    bt_free_bytes(ipc_buf);
+    check(ipc_tbl != NULL && bt_table_row_count(ipc_tbl) == 10, "c deserialize arrow ipc");
+    bt_table_get_cell(ipc_tbl, (bt_row_loc_t){0, 9}, 0, &cell_val);
+    check(cell_val.u64 == 0xCAFE000000000009ULL, "c u64 roundtrip");
+
+    const char* ipc_path = "/tmp/brotable_c_ipc_test.arrow";
+    check(bt_save_arrow_ipc_file(u_snap, ipc_path, err_msg, sizeof(err_msg)), "c save arrow ipc file");
+    bt_snapshot_t* ipc_msnap = bt_mmap_arrow_ipc_file(ipc_path, err_msg, sizeof(err_msg));
+    check(ipc_msnap != NULL && bt_snapshot_row_count(ipc_msnap) == 10, "c mmap arrow ipc");
+    bt_snapshot_destroy(ipc_msnap);
+    remove(ipc_path);
+
+    bt_table_destroy(ipc_tbl);
+    bt_reactive_destroy(drq);
+    bt_plan_destroy(drq_plan);
+    bt_snapshot_destroy(u_snap);
+    bt_table_destroy(u_tbl);
+
     printf("brotable C API test passed (%d checks)\n", g_checks);
     return 0;
 }

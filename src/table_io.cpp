@@ -406,7 +406,7 @@ bool parseSchemaAndDict(ByteCursor& cur, uint32_t colCount, uint32_t dictCount,
         uint32_t nameLen = 0;
         uint8_t typeByte = 0;
         if (!cur.readMeta(nameLen) || !cur.readMeta(typeByte) || nameLen == 0 || nameLen > 65536 ||
-            typeByte > static_cast<uint8_t>(ColType::String) || !cur.has(nameLen)) {
+            typeByte > static_cast<uint8_t>(ColType::U64) || !cur.has(nameLen)) {
             if (err) *err = "corrupted .brotable column schema";
             return false;
         }

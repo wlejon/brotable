@@ -16,6 +16,7 @@ double asDouble(const ScalarValue& v) {
     case ColType::F64:
         return v.f64;
     case ColType::U32:
+    case ColType::U64:
     case ColType::Bool:
     case ColType::Dict:
         return static_cast<double>(v.u64);
@@ -35,6 +36,7 @@ int64_t asI64(const ScalarValue& v) {
     case ColType::F64:
         return static_cast<int64_t>(v.f64);
     case ColType::U32:
+    case ColType::U64:
     case ColType::Bool:
     case ColType::Dict:
         return static_cast<int64_t>(v.u64);
@@ -54,6 +56,7 @@ uint64_t asU64(const ScalarValue& v) {
     case ColType::F64:
         return static_cast<uint64_t>(static_cast<int64_t>(v.f64));
     case ColType::U32:
+    case ColType::U64:
     case ColType::Bool:
     case ColType::Dict:
         return v.u64;
@@ -71,6 +74,7 @@ ScalarValue wrapTyped(ColType target, int64_t iv, uint64_t uv, double fv) {
     case ColType::I32: return ScalarValue::makeI32(static_cast<int32_t>(iv));
     case ColType::U32: return ScalarValue::makeU32(static_cast<uint32_t>(uv));
     case ColType::I64: return ScalarValue::makeI64(iv);
+    case ColType::U64: return ScalarValue::makeU64(uv);
     case ColType::F32: return ScalarValue::makeF32(static_cast<float>(fv));
     case ColType::F64: return ScalarValue::makeF64(fv);
     case ColType::Bool: return ScalarValue::makeBool(iv != 0 || uv != 0 || fv != 0.0);
@@ -99,6 +103,7 @@ bool scalarTruthy(const ScalarValue& v) {
     case ColType::F64:
         return v.f64 != 0.0 && !std::isnan(v.f64);
     case ColType::U32:
+    case ColType::U64:
     case ColType::Bool:
     case ColType::Dict:
         return v.u64 != 0;
@@ -132,7 +137,8 @@ int compareScalar(const ScalarValue& a, const ScalarValue& b) {
         return 0;
     }
 
-    if (a.type == ColType::U32 && b.type == ColType::U32) {
+    if ((a.type == ColType::U32 || a.type == ColType::U64) &&
+        (b.type == ColType::U32 || b.type == ColType::U64)) {
         if (a.u64 < b.u64) return -1;
         if (a.u64 > b.u64) return 1;
         return 0;
@@ -164,6 +170,7 @@ uint64_t hashScalarKey(ColType type, const ScalarValue& v) {
     case ColType::F64:
         return mixHash64(canonicalFloatKey(asDouble(v)));
     case ColType::U32:
+    case ColType::U64:
     case ColType::Bool:
     case ColType::Dict:
         return mixHash64(asU64(v));

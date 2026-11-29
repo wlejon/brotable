@@ -27,12 +27,14 @@ struct ReactiveRefreshResult {
 class ReactiveQuery {
 public:
     ReactiveQuery(std::shared_ptr<Table> table, QueryPlan plan, ExecOptions opts = {});
+    explicit ReactiveQuery(QueryPlan plan, ExecOptions opts = {});
 
     bool isDirty() const;
     uint64_t lastVersion() const { return lastVersion_; }
     const std::shared_ptr<Table>& latestResult() const { return lastResult_; }
 
     ReactiveRefreshResult refresh();
+    ReactiveRefreshResult refreshFromSnapshot(const std::shared_ptr<const TableSnapshot>& snap);
 
 private:
     struct PartialAgg {
@@ -75,6 +77,7 @@ private:
     bool hasRightHashMap_ = false;
     uint64_t lastVersion_ = 0;
     uint64_t lastStructureVersion_ = 0;
+    const TableSnapshot* lastSnapPtr_ = nullptr;
     std::shared_ptr<Table> lastResult_;
 };
 

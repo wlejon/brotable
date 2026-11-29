@@ -38,6 +38,10 @@ if(BROTABLE_BUILD_TESTS)
     target_link_libraries(brotable_arrow_test PRIVATE brotable::brotable)
     add_test(NAME brotable_arrow_test COMMAND brotable_arrow_test)
 
+    add_executable(brotable_arrow_ipc_test test_arrow_ipc.cpp)
+    target_link_libraries(brotable_arrow_ipc_test PRIVATE brotable::brotable)
+    add_test(NAME brotable_arrow_ipc_test COMMAND brotable_arrow_ipc_test)
+
     add_library(brotable_c_headers_check STATIC test_c_headers.c)
     target_link_libraries(brotable_c_headers_check PRIVATE brotable::brotable)
     set_target_properties(brotable_c_headers_check PROPERTIES

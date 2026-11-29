@@ -152,6 +152,11 @@ bool RangeIndex::makeNumEntry(ColType colType, const ScalarValue& v, RowLoc loc,
                        ? static_cast<int64_t>(v.f64)
                        : v.i64;
         return true;
+    case ColType::U64:
+        out.uKey = (v.type == ColType::F32 || v.type == ColType::F64)
+                       ? static_cast<uint64_t>(v.f64)
+                       : v.u64;
+        return true;
     case ColType::Bool:
         out.uKey = (v.i64 != 0 || v.u64 != 0 || v.f64 != 0.0) ? 1ULL : 0ULL;
         return true;
@@ -251,6 +256,10 @@ void RangeIndex::convertBound(ColType colType, const ScalarValue& v, bool isLo, 
         } else if (colType == ColType::Bool) {
             loLim = 0.0;
             hiLim = 1.0;
+        } else if (colType == ColType::U64) {
+            loLim = 0.0;
+            hiLim = 18446744073709551616.0;
+            hiExclusiveLim = true;
         } else {
             loLim = -9223372036854775808.0;
             hiLim = 9223372036854775808.0;
@@ -271,7 +280,7 @@ void RangeIndex::convertBound(ColType colType, const ScalarValue& v, bool isLo, 
             snapped = isLo ? std::ceil(d) : std::floor(d);
             inc = true;
         }
-        if (colType == ColType::U32 || colType == ColType::Bool) {
+        if (colType == ColType::U32 || colType == ColType::Bool || colType == ColType::U64) {
             out.uKey = static_cast<uint64_t>(snapped);
         } else {
             out.iKey = static_cast<int64_t>(snapped);
@@ -281,6 +290,16 @@ void RangeIndex::convertBound(ColType colType, const ScalarValue& v, bool isLo, 
 
     if (colType == ColType::I64) {
         out.iKey = colTypeIsUnsignedInt(v.type) ? static_cast<int64_t>(v.u64) : v.i64;
+        return;
+    }
+
+    if (colType == ColType::U64) {
+        if (!colTypeIsUnsignedInt(v.type) && v.i64 < 0) {
+            if (isLo) unbounded = true;
+            else alwaysEmpty = true;
+            return;
+        }
+        out.uKey = colTypeIsUnsignedInt(v.type) ? v.u64 : static_cast<uint64_t>(v.i64);
         return;
     }
 

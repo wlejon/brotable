@@ -12,7 +12,8 @@ namespace brotable {
 namespace {
 
 bool isIntOrDictCol(ColType t) {
-    return t == ColType::I32 || t == ColType::U32 || t == ColType::I64 || t == ColType::Dict;
+    return t == ColType::I32 || t == ColType::U32 || t == ColType::I64 ||
+           t == ColType::U64 || t == ColType::Dict;
 }
 
 bool readNodeId(const ColumnChunk& col, uint32_t row, int64_t& out) {
@@ -22,6 +23,7 @@ bool readNodeId(const ColumnChunk& col, uint32_t row, int64_t& out) {
         case ColType::U32:
         case ColType::Dict: out = static_cast<int64_t>(col.as<uint32_t>()[row]); return true;
         case ColType::I64: out = col.as<int64_t>()[row]; return true;
+        case ColType::U64: out = static_cast<int64_t>(col.as<uint64_t>()[row]); return true;
         default: return false;
     }
 }
@@ -35,6 +37,7 @@ double readWeight(const ColumnChunk* col, uint32_t row) {
         case ColType::U32:
         case ColType::Dict: return static_cast<double>(col->as<uint32_t>()[row]);
         case ColType::I64: return static_cast<double>(col->as<int64_t>()[row]);
+        case ColType::U64: return static_cast<double>(col->as<uint64_t>()[row]);
         case ColType::Bool: return col->as<uint8_t>()[row] ? 1.0 : 0.0;
         default: return 1.0;
     }

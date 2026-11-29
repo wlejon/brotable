@@ -59,6 +59,7 @@ uint32_t ExprArena::cond(uint32_t c, uint32_t t, uint32_t e) {
 ColType promoteNumericType(ColType a, ColType b) {
     if (a == ColType::F64 || b == ColType::F64) return ColType::F64;
     if (a == ColType::F32 || b == ColType::F32) return ColType::F32;
+    if (a == ColType::U64 || b == ColType::U64) return ColType::U64;
     if (a == ColType::I64 || b == ColType::I64) return ColType::I64;
     if ((a == ColType::I32 && b == ColType::U32) || (a == ColType::U32 && b == ColType::I32)) {
         return ColType::I64;
@@ -137,7 +138,8 @@ bool bindExprNode(ExprArena& arena, uint32_t id, const TableSnapshot& left,
     case ExprOp::BitNot: {
         if (!bindExprNode(arena, n.lhs, left, right, err)) return false;
         ColType lt = arena.nodes[n.lhs].valueType;
-        n.valueType = (lt == ColType::I64 || lt == ColType::U32 || lt == ColType::I32) ? lt : ColType::I32;
+        n.valueType = (lt == ColType::I64 || lt == ColType::U64 ||
+                       lt == ColType::U32 || lt == ColType::I32) ? lt : ColType::I32;
         return true;
     }
     case ExprOp::Not:
@@ -192,7 +194,8 @@ bool bindExprNode(ExprArena& arena, uint32_t id, const TableSnapshot& left,
         if (!bindExprNode(arena, n.rhs, left, right, err)) return false;
         ColType lt = arena.nodes[n.lhs].valueType;
         ColType rt = arena.nodes[n.rhs].valueType;
-        if (lt == ColType::I64 || rt == ColType::I64) n.valueType = ColType::I64;
+        if (lt == ColType::U64 || rt == ColType::U64) n.valueType = ColType::U64;
+        else if (lt == ColType::I64 || rt == ColType::I64) n.valueType = ColType::I64;
         else if (lt == ColType::U32 && (rt == ColType::U32 || rt == ColType::Bool)) n.valueType = ColType::U32;
         else n.valueType = ColType::I32;
         return true;
@@ -328,9 +331,10 @@ bool canJitExpr(const ExprArena& arena, uint32_t id, const TableSnapshot& snap) 
     switch (n.op) {
     case ExprOp::ColRef:
         return n.tableSide == 0 && n.resolvedCol >= 0 &&
-               n.valueType != ColType::String;
+               n.valueType != ColType::String && n.valueType != ColType::U64;
     case ExprOp::Const:
-        return !n.literal.isNull && n.literal.type != ColType::String;
+        return !n.literal.isNull && n.literal.type != ColType::String &&
+               n.literal.type != ColType::U64;
     case ExprOp::StrEq:
     case ExprOp::StrNe: {
         // Jittable only when Dict ColRef == Const String resolved to dict ID!

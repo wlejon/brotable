@@ -97,6 +97,7 @@ bool isSupportedKeyType(ColType t) noexcept {
     case ColType::I32:
     case ColType::U32:
     case ColType::I64:
+    case ColType::U64:
         return true;
     case ColType::F32:
     case ColType::F64:
@@ -126,10 +127,11 @@ uint64_t readRawKey(ColType kt, const uint8_t* data, uint32_t rowIdx) noexcept {
         std::memcpy(&v, data + static_cast<size_t>(rowIdx) * 4u, 4);
         return static_cast<uint64_t>(static_cast<int64_t>(v));
     }
-    case ColType::I64: {
-        int64_t v = 0;
+    case ColType::I64:
+    case ColType::U64: {
+        uint64_t v = 0;
         std::memcpy(&v, data + static_cast<size_t>(rowIdx) * 8u, 8);
-        return static_cast<uint64_t>(v);
+        return v;
     }
     case ColType::F32:
     case ColType::F64:
@@ -163,6 +165,14 @@ void readNumericCell(ColType ct, const uint8_t* data, uint32_t rowIdx,
         std::memcpy(&v, data + static_cast<size_t>(rowIdx) * 8u, 8);
         outI = v;
         outU = 0;
+        outF = static_cast<double>(v);
+        break;
+    }
+    case ColType::U64: {
+        uint64_t v = 0;
+        std::memcpy(&v, data + static_cast<size_t>(rowIdx) * 8u, 8);
+        outI = static_cast<int64_t>(v);
+        outU = v;
         outF = static_cast<double>(v);
         break;
     }
@@ -227,6 +237,8 @@ ScalarValue keyToScalar(ColType kt, const GroupKey& gk, const TableSnapshot& sna
         return ScalarValue::makeU32(static_cast<uint32_t>(gk.raw));
     case ColType::I64:
         return ScalarValue::makeI64(static_cast<int64_t>(gk.raw));
+    case ColType::U64:
+        return ScalarValue::makeU64(gk.raw);
     case ColType::F32:
     case ColType::F64:
     case ColType::String:
@@ -240,6 +252,7 @@ ScalarValue extToScalar(ColType ct, const AggAcc& acc) {
     case ColType::I32: return ScalarValue::makeI32(static_cast<int32_t>(acc.extI));
     case ColType::U32: return ScalarValue::makeU32(static_cast<uint32_t>(acc.extU));
     case ColType::I64: return ScalarValue::makeI64(acc.extI);
+    case ColType::U64: return ScalarValue::makeU64(acc.extU);
     case ColType::F32: return ScalarValue::makeF32(static_cast<float>(acc.extF));
     case ColType::F64: return ScalarValue::makeF64(acc.extF);
     case ColType::Bool: return ScalarValue::makeBool(acc.extU != 0);

@@ -42,7 +42,8 @@ typedef enum bt_col_type_t {
     BT_COL_F64    = 4,
     BT_COL_BOOL   = 5,
     BT_COL_DICT   = 6,
-    BT_COL_STRING = 7
+    BT_COL_STRING = 7,
+    BT_COL_U64    = 8
 } bt_col_type_t;
 
 typedef enum bt_expr_op_t {
@@ -141,6 +142,10 @@ static inline bt_value_t bt_val_u32(uint32_t x) {
 }
 static inline bt_value_t bt_val_i64(int64_t x) {
     bt_value_t v = {BT_COL_I64, false, x, (uint64_t)x, (double)x, NULL};
+    return v;
+}
+static inline bt_value_t bt_val_u64(uint64_t x) {
+    bt_value_t v = {BT_COL_U64, false, (int64_t)x, x, (double)x, NULL};
     return v;
 }
 static inline bt_value_t bt_val_f32(float x) {
@@ -279,10 +284,15 @@ BROTABLE_API bool bt_query_explain(const bt_snapshot_t* snap, const bt_plan_t* p
 /* Reactive incremental query maintenance */
 BROTABLE_API bt_reactive_t* bt_reactive_create(bt_table_t* table, const bt_plan_t* plan,
                                                const bt_exec_options_t* opts);
+BROTABLE_API bt_reactive_t* bt_reactive_create_detached(const bt_plan_t* plan,
+                                                        const bt_exec_options_t* opts);
 BROTABLE_API void bt_reactive_destroy(bt_reactive_t* rq);
 BROTABLE_API bool bt_reactive_is_dirty(const bt_reactive_t* rq);
 BROTABLE_API const bt_table_t* bt_reactive_refresh(bt_reactive_t* rq,
                                                    bt_refresh_stats_t* out_stats);
+BROTABLE_API const bt_table_t* bt_reactive_refresh_snapshot(bt_reactive_t* rq,
+                                                            const bt_snapshot_t* snap,
+                                                            bt_refresh_stats_t* out_stats);
 
 /* Serialization & Ingest (CSV, Parquet, .brotable + mmap) */
 BROTABLE_API bt_table_t* bt_ingest_csv_memory(const char* data, size_t size,
@@ -537,6 +547,21 @@ BROTABLE_API bool bt_import_arrow_stream(bt_table_t* t,
                                          char* err_buf, size_t err_cap);
 BROTABLE_API bt_table_t* bt_table_from_arrow_stream(struct ArrowArrayStream* stream,
                                                     char* err_buf, size_t err_cap);
+
+/* ── Apache Arrow IPC Stream & File Format ───────────────────────────────── */
+
+BROTABLE_API bool bt_serialize_arrow_ipc(const bt_snapshot_t* snap,
+                                         uint8_t** out_buf, size_t* out_size,
+                                         char* err_buf, size_t err_cap);
+BROTABLE_API void bt_free_bytes(void* ptr);
+BROTABLE_API bt_table_t* bt_deserialize_arrow_ipc(const uint8_t* data, size_t size,
+                                                  char* err_buf, size_t err_cap);
+BROTABLE_API bool bt_save_arrow_ipc_file(const bt_snapshot_t* snap, const char* path,
+                                         char* err_buf, size_t err_cap);
+BROTABLE_API bt_table_t* bt_load_arrow_ipc_file(const char* path,
+                                                char* err_buf, size_t err_cap);
+BROTABLE_API bt_snapshot_t* bt_mmap_arrow_ipc_file(const char* path,
+                                                   char* err_buf, size_t err_cap);
 
 #ifdef __cplusplus
 }

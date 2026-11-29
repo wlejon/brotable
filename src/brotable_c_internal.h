@@ -28,6 +28,7 @@ inline brotable::ScalarValue to_cpp_scalar(const bt_value_t& v) {
         case BT_COL_I32: return brotable::ScalarValue::makeI32(static_cast<int32_t>(v.i64));
         case BT_COL_U32: return brotable::ScalarValue::makeU32(static_cast<uint32_t>(v.u64));
         case BT_COL_I64: return brotable::ScalarValue::makeI64(v.i64);
+        case BT_COL_U64: return brotable::ScalarValue::makeU64(v.u64);
         case BT_COL_F32: return brotable::ScalarValue::makeF32(static_cast<float>(v.f64));
         case BT_COL_F64: return brotable::ScalarValue::makeF64(v.f64);
         case BT_COL_BOOL: return brotable::ScalarValue::makeBool(v.i64 != 0);
