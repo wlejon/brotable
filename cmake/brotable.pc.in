@@ -1,0 +1,11 @@
+prefix=@BROTABLE_PC_PREFIX@
+libdir=@BROTABLE_PC_LIBDIR@
+includedir=@BROTABLE_PC_INCLUDEDIR@
+
+Name: brotable
+Description: Reactive, SIMD-JIT columnar table engine powered by brass
+Version: @PROJECT_VERSION@
+Requires: brass
+Cflags: -I${includedir}
+Libs: -L${libdir} -lbrotable
+Libs.private: @BROTABLE_PC_LIBS_PRIVATE@

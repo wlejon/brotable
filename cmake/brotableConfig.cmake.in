@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(brass CONFIG)
+
+include("${CMAKE_CURRENT_LIST_DIR}/brotableTargets.cmake")
+
+check_required_components(brotable)
