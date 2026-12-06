@@ -2,24 +2,41 @@
 
 A zero-dependency, mutable, reactive, SIMD-JIT-compiled columnar table engine powered by [`brass`](https://github.com/wlejon/brass).
 
-## Positioning
+Part of the [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md), `brotable` sits between batch OLAP engines (DuckDB, Polars, Arrow Acero) and game-engine ECS containers (EnTT, Flecs) — built for real-time, frame-budget workloads with C++20, pure-C11, and Bronze JavaScript (`bro.table`) APIs.
 
-`brotable` sits between batch OLAP engines (DuckDB, Polars, Arrow Acero) and game-engine ECS containers (EnTT, Flecs):
+## Quick Start
 
-- **Frame-budget reactivity & GPU bridging:** 4096-row chunks with process-wide unique `chunkId`s, per-chunk `dirtyVersion` tracking, `chunkId`-keyed incremental `ReactiveQuery` reuse across appends & ring evictions, and AoS/SoA GPU buffer packing (`packDirtyChunksInto` / `packChunkInto`).
-- **Integrated temporal & graph analytics:** built-in `TableTimeline` (keyframes + sparse delta log + `"BRTL"` persistence) and CSR `GraphIndex` (BFS, Dijkstra, Tarjan SCC, WCC, Cooper–Harvey–Kennedy dominators & retained weights) operating directly on `TableSnapshot`s.
-- **Zero-dependency Arrow & Parquet interoperability:** Arrow C Data/Stream Interface (`table_arrow.h`), zero-dependency Apache Arrow IPC Stream & `"ARROW1"` File reader/writer with 64-byte aligned zero-copy `mmap` (`table_arrow_ipc.h`), and flat-column Parquet with LZ4 compression.
+```cpp
+#include "brotable/brotable.h"
 
-## Core Capabilities
+auto tbl = std::make_shared<brotable::Table>(std::vector<brotable::ColumnDef>{
+    {"id", brotable::ColType::I64},
+    {"energy", brotable::ColType::F64},
+});
+brotable::ScalarValue row[] = {
+    brotable::ScalarValue::makeI64(1),
+    brotable::ScalarValue::makeF64(42.0),
+};
+tbl->appendRow(row);
 
-- **Mutable chunked columnar storage (`Table`):** `I32`, `U32`, `I64`, `U64`, `F32`, `F64`, `Bool`, `Dict`, `String` columns in 4096-row chunks with zero-copy external buffers (`appendZeroCopyChunk`), ring-buffer eviction (`evictOldestChunks`), tombstones/compaction, and O(1) COW `TableSnapshot`s.
-- **Temporal timeline & playback (`TableTimeline`):** sparse row/cell delta log, periodic COW keyframes, scrub cache (`snapshotAt` / `materializeAt`), `diff(t0, t1)`, and `"BRTL"` file format.
-- **Graph index & dominators (`GraphIndex`):** CSR forward/reverse adjacency over edge tables with `bfs`, `shortestPath`, `connectedComponents` (WCC & Tarjan SCC), `topologicalSort`, `subgraphEdges`, and `dominators` + retained weights.
-- **Window functions & derived columns (`evaluateWindows`, `QueryPlan::windows`, `materializeDerivedColumns`):** partitioned/ordered `RowNumber`, `Rank`, `DenseRank`, `Lag`, `Lead`, `Delta`, `CumSum`, `RollingSum`, `RollingAvg`, `RollingMin`, `RollingMax`, plus Brass SIMD-JIT derived columns.
-- **Streaming ingest & GPU packing (`StreamIngestor`, `packSnapshotInto`, `packDirtyChunksInto`, `packChunkInto`):** lock-free consumer handoff from producer threads plus single-chunk and dirty-chunk AoS/SoA vertex/instance buffer packing.
-- **Reactive incremental views (`ReactiveQuery`):** `chunkId`-keyed incremental cache that reuses untouched chunks across mutations, chunk appends, sliding ring evictions, and detached `refreshFromSnapshot` calls.
-- **Multi-modal indexes:** Hash index, ordered Range index, and 2D/3D Spatial grid index (`AABB`, `Radius`, `kNN`).
-- **Clean C++20 & pure-C11 APIs:** `include/brotable/brotable.h` and `include/brotable/brotable_c.h`.
+brotable::QueryPlan plan;
+auto energy = plan.exprs.col("energy");
+plan.filters.push_back(plan.exprs.bin(
+    brotable::ExprOp::Gt, energy, plan.exprs.lit(brotable::ScalarValue::makeF64(10.0))));
+plan.selectItems.push_back({"id", plan.exprs.col("id"), brotable::ColType::I64});
+
+auto snap = tbl->snapshot();
+auto res = brotable::executeQuery(*snap, plan);
+```
+
+## Highlights
+
+- **Mutable chunked columns (`Table`)**: 4,096-row chunks (`I32`–`F64`, `Bool`, `Dict`, `String`), unique `chunkId`s, per-chunk `dirtyVersion`, zero-copy external chunks, ring-buffer eviction, compaction, and O(1) COW `TableSnapshot`s.
+- **Frame-budget reactivity & GPU packing**: `chunkId`-keyed `ReactiveQuery` reuses untouched chunks across mutations and evictions; `StreamIngestor` and `packDirtyChunksInto()` stream directly into AoS/SoA GPU vertex/instance buffers.
+- **Windows & SIMD-JIT derived columns**: partitioned/ordered analytic and rolling frames (`RowNumber`, `Rank`, `Lag`, `CumSum`, `RollingAvg`, …) plus Brass-compiled derived columns.
+- **Temporal & graph analytics**: `TableTimeline` (keyframes, sparse deltas, `"BRTL"` persistence, `diff`) and CSR `GraphIndex` (BFS, Dijkstra, WCC, Tarjan SCC, topological sort, dominators + retained weights).
+- **Indexes & zero-copy I/O**: Hash, ordered Range, and 2D/3D Spatial (`AABB`, `Radius`, `kNN`) indexes; Arrow C Data/Stream, zero-copy `mmap` Arrow IPC, LZ4 Parquet, and `.brotable` v4.
+- **Clean multi-language surface**: C++20 (`include/brotable/brotable.h`), pure-C11 (`include/brotable/brotable_c.h`), and optional Bronze JS binding (`brotable_api` / `include/brotable/api.h`).
 
 ## Measured Performance (Apple Silicon Release)
 
@@ -34,12 +51,12 @@ A zero-dependency, mutable, reactive, SIMD-JIT-compiled columnar table engine po
 
 ## Explicit Non-Goals
 
-`brotable` is intentionally focused on embedded, real-time, flat-columnar workloads and does **not** aim to replace full OLAP/database engines:
+`brotable` targets embedded, real-time, flat-columnar workloads and does not aim to replace full OLAP engines:
 
 - No nested Arrow/Parquet types (`List`, `Struct`, `Map`, `Union`).
-- No out-of-core / multi-terabyte distributed SQL query planner or spill-to-disk hash joins.
-- No ACID multi-writer WAL transactions or SQL parser (queries are constructed via typed IR / host language builders).
-- Arrow IPC body buffers are stored uncompressed so `mmapArrowIpcFile` maps pages directly zero-copy (use Parquet or `.brotable` v4 when on-disk LZ4 compression is preferred).
+- No out-of-core / distributed SQL planner or spill-to-disk hash joins.
+- No ACID multi-writer WAL transactions or SQL parser (queries use typed IR / host builders).
+- Arrow IPC body buffers stay uncompressed for direct zero-copy `mmap` (use Parquet or `.brotable` v4 for on-disk LZ4).
 
 ## Building & Testing
 
@@ -49,17 +66,14 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-A top-level build also builds the JavaScript binding (below), which brings in bronze and brokernel (`../bronze`, `../brokernel`, else fetched); `-DBROTABLE_ENABLE_API=OFF` builds the engine alone.
+A top-level build includes `brotable_api` (bringing in `bronze` and `brokernel`); pass `-DBROTABLE_ENABLE_API=OFF` to build the engine alone. Installs CMake config files, `brotable.pc`, and optional shared library (`-DBROTABLE_BUILD_SHARED=ON`).
 
-## JavaScript Binding (`brotable_api`)
+## Documentation
 
-`src/api/` is `bro.table` for a [bronze](https://github.com/wlejon/bronze) host: `Table`, `TableSnapshot`, the expression/query builder, indexes, reactive queries, windows, timelines, graphs, streams, CSV/Parquet/Arrow IPC and `.brotable` IO, and columns packed into or viewed as brokernel `KernelBuffer`s (a GPU buffer on the thread's kernel device, `brokernel::api::gpuDevice`, else a host one). The host's half is [`include/brotable/api.h`](include/brotable/api.h): `installTable()` mounts it in a realm, `setPathResolver` resolves the paths a program names (each asked of bronze's access gate before a file is opened), `addExtension` adds members joining tables to the host's other values (bro adds `toTensor` / `fromTensor` this way), and `tableOf` / `snapshotOf` / `wrapTable` / `wrapSnapshot` move tables across the boundary. The shape a program sees is documented in bro's `docs/table-api.js`.
-
-## Embedding & Packaging
-
-`brotable` installs CMake config files (`find_package(brotable CONFIG REQUIRED)`), a relocatable `pkg-config` file (`brotable.pc`), and an optional shared library (`-DBROTABLE_BUILD_SHARED=ON`).
-
-See [`docs/embedding.md`](docs/embedding.md) and [`examples/`](examples/).
+| Document | Contents |
+|---|---|
+| [Embedding & Modules](docs/embedding.md) | Full capability breakdown, CMake/`pkg-config` install, options, and `brotable_api` host integration |
+| [Examples](examples/) | Standalone C11 (`c_query`) and C++20 (`cpp_query`) programs |
 
 ## License
 
