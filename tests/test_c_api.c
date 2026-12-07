@@ -301,7 +301,7 @@ int main(void) {
     bt_table_get_cell(ipc_tbl, (bt_row_loc_t){0, 9}, 0, &cell_val);
     check(cell_val.u64 == 0xCAFE000000000009ULL, "c u64 roundtrip");
 
-    const char* ipc_path = "/tmp/brotable_c_ipc_test.arrow";
+    const char* ipc_path = "brotable_c_ipc_test.arrow";
     check(bt_save_arrow_ipc_file(u_snap, ipc_path, err_msg, sizeof(err_msg)), "c save arrow ipc file");
     bt_snapshot_t* ipc_msnap = bt_mmap_arrow_ipc_file(ipc_path, err_msg, sizeof(err_msg));
     check(ipc_msnap != NULL && bt_snapshot_row_count(ipc_msnap) == 10, "c mmap arrow ipc");
