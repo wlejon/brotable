@@ -1,6 +1,6 @@
 # brotable
 
-A zero-dependency, mutable, reactive, SIMD-JIT-compiled columnar table engine powered by [`brass`](https://github.com/wlejon/brass).
+A mutable, reactive, SIMD-JIT-compiled columnar table engine with zero third-party Arrow/Parquet/compression dependencies (powered by [`brass`](https://github.com/wlejon/brass), plus [`bronze`](https://github.com/wlejon/bronze) and [`brokernel`](https://github.com/wlejon/brokernel) when `BROTABLE_ENABLE_API=ON`).
 
 Part of the [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md), `brotable` sits between batch OLAP engines (DuckDB, Polars, Arrow Acero) and game-engine ECS containers (EnTT, Flecs) — built for real-time, frame-budget workloads with C++20, pure-C11, and Bronze JavaScript (`bro.table`) APIs.
 
