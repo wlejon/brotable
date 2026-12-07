@@ -133,8 +133,8 @@ int main(void) {
     bt_table_destroy(csv_tbl);
 
     /* Parquet save + load round-trip */
-    const char* pq_path = "/tmp/brotable_c_api_test.parquet";
-    const char* bt_path = "/tmp/brotable_c_api_test.brotable";
+    const char* pq_path = "brotable_c_api_test.parquet";
+    const char* bt_path = "brotable_c_api_test.brotable";
     check(bt_save_parquet_file(snap, pq_path, true, err, sizeof(err)), "save parquet");
     bt_table_t* pq_tbl = bt_ingest_parquet_file(pq_path, err, sizeof(err));
     check(pq_tbl != NULL && bt_table_row_count(pq_tbl) == 4, "load parquet 4 rows");
