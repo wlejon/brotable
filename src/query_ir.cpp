@@ -379,6 +379,12 @@ bool canJitExpr(const ExprArena& arena, uint32_t id, const TableSnapshot& snap) 
             arena.nodes[n.rhs].valueType == ColType::String) {
             return false;
         }
+        // Dict ids are in order of arrival, not of their strings: compiled,
+        // `a < b` over two dict columns would order the ids.
+        if (arena.nodes[n.lhs].valueType == ColType::Dict ||
+            arena.nodes[n.rhs].valueType == ColType::Dict) {
+            return false;
+        }
         return canJitExpr(arena, n.lhs, snap) && canJitExpr(arena, n.rhs, snap);
     case ExprOp::Neg:
     case ExprOp::Abs:
