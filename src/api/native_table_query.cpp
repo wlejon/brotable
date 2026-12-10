@@ -226,6 +226,7 @@ void decorateExprProto(ev::ObjectBuilder& proto) {
     addBin("strEq", ExprOp::StrEq);
     addBin("strNe", ExprOp::StrNe);
     addBin("contains", ExprOp::StrContains);
+    addBin("icontains", ExprOp::StrIContains);
     addBin("startsWith", ExprOp::StrStartsWith);
     addBin("endsWith", ExprOp::StrEndsWith);
     addBin("coalesce", ExprOp::Coalesce);
@@ -653,6 +654,7 @@ void populateQueryNamespace(ev::ObjectBuilder& ns) {
     regBin("strEq", ExprOp::StrEq);
     regBin("strNe", ExprOp::StrNe);
     regBin("contains", ExprOp::StrContains);
+    regBin("icontains", ExprOp::StrIContains);
     regBin("startsWith", ExprOp::StrStartsWith);
     regBin("endsWith", ExprOp::StrEndsWith);
     regBin("coalesce", ExprOp::Coalesce);

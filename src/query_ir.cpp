@@ -243,6 +243,7 @@ bool bindExprNode(ExprArena& arena, uint32_t id, const TableSnapshot& left,
     case ExprOp::StrEq:
     case ExprOp::StrNe:
     case ExprOp::StrContains:
+    case ExprOp::StrIContains:
     case ExprOp::StrStartsWith:
     case ExprOp::StrEndsWith: {
         if (!bindExprNode(arena, n.lhs, left, right, err)) return false;
@@ -345,6 +346,7 @@ bool canJitExpr(const ExprArena& arena, uint32_t id, const TableSnapshot& snap) 
                rn.op == ExprOp::Const && rn.literal.type == ColType::String;
     }
     case ExprOp::StrContains:
+    case ExprOp::StrIContains:
     case ExprOp::StrStartsWith:
     case ExprOp::StrEndsWith:
     case ExprOp::StrLen:

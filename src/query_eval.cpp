@@ -411,6 +411,7 @@ ScalarValue evalExpr(const ExprArena& arena, uint32_t exprId,
     case ExprOp::StrEq:
     case ExprOp::StrNe:
     case ExprOp::StrContains:
+    case ExprOp::StrIContains:
     case ExprOp::StrStartsWith:
     case ExprOp::StrEndsWith: {
         const ExprNode& ln = arena.nodes[n.lhs];
@@ -431,6 +432,12 @@ ScalarValue evalExpr(const ExprArena& arena, uint32_t exprId,
         if (n.op == ExprOp::StrEq) match = (sa == sb);
         else if (n.op == ExprOp::StrNe) match = (sa != sb);
         else if (n.op == ExprOp::StrContains) match = (sa.find(sb) != std::string::npos);
+        else if (n.op == ExprOp::StrIContains) {
+            // ASCII letters fold; every other byte is compared as it is.
+            const auto fold = [](char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c; };
+            match = sb.empty() || std::search(sa.begin(), sa.end(), sb.begin(), sb.end(),
+                                              [&](char x, char y) { return fold(x) == fold(y); }) != sa.end();
+        }
         else if (n.op == ExprOp::StrStartsWith) match = (sa.rfind(sb, 0) == 0);
         else match = (sa.size() >= sb.size() && sa.compare(sa.size() - sb.size(), sb.size(), sb) == 0);
         return ScalarValue::makeBool(match);

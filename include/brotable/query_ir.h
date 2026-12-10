@@ -54,6 +54,7 @@ enum class ExprOp : uint8_t {
     StrEq,
     StrNe,
     StrContains,
+    StrIContains,  // StrContains, with ASCII letters of either case alike
     StrStartsWith,
     StrEndsWith,
     // Ternary conditional
