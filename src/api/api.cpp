@@ -873,7 +873,8 @@ Value broRoot() {
 void addExtension(const Extension& ext) {
     std::lock_guard<std::mutex> lock(extensionsMutex());
     for (const Extension& e : extensions()) {
-        if (e.table == ext.table && e.snapshot == ext.snapshot && e.ns == ext.ns) return;
+        if (e.table == ext.table && e.snapshot == ext.snapshot &&
+            e.ns == ext.ns && e.timeline == ext.timeline) return;
     }
     extensions().push_back(ext);
 }
@@ -893,6 +894,12 @@ void applySnapshotExtensions(ev::ObjectBuilder& proto) {
 void applyNamespaceExtensions(ev::ObjectBuilder& ns) {
     for (const Extension& e : extensionsNow()) {
         if (e.ns) e.ns(ns);
+    }
+}
+
+void applyTimelineExtensions(ev::ObjectBuilder& proto) {
+    for (const Extension& e : extensionsNow()) {
+        if (e.timeline) e.timeline(proto);
     }
 }
 

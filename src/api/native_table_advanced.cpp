@@ -30,7 +30,7 @@ struct HostGraphHandle {
     std::shared_ptr<GraphIndex> graph;
 };
 
-HostTimelineHandle* timelineOf(Value v) {
+HostTimelineHandle* timelineHandleOf(Value v) {
     return g_timelineClass.installed()
                ? static_cast<HostTimelineHandle*>(g_timelineClass.unwrap(v))
                : nullptr;
@@ -124,25 +124,25 @@ void parseStringListProp(Value v, std::vector<std::string>& out) {
 
 void decorateTimelineProto(ev::ObjectBuilder& proto) {
     proto.accessor("tickCount", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         return ev::fromDouble(h && h->timeline ? static_cast<double>(h->timeline->tickCount()) : 0.0);
     }, nullptr);
     proto.accessor("minTick", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         return ev::fromDouble(h && h->timeline ? static_cast<double>(h->timeline->minTick()) : 0.0);
     }, nullptr);
     proto.accessor("maxTick", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         return ev::fromDouble(h && h->timeline ? static_cast<double>(h->timeline->maxTick()) : 0.0);
     }, nullptr);
     proto.accessor("liveTable", [](Value thisVal, std::span<const Value>) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline || !h->timeline->liveTable()) return ev::null();
         return wrapTable(h->timeline->liveTable());
     }, nullptr);
 
     proto.def("appendRow", 1, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline || !h->timeline->liveTable()) {
             return ev::throwTypeError("Timeline.appendRow: invalid timeline");
         }
@@ -154,7 +154,7 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
     });
 
     proto.def("updateCell", 3, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline || !h->timeline->liveTable()) {
             return ev::throwTypeError("Timeline.updateCell: invalid timeline");
         }
@@ -170,7 +170,7 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
     });
 
     proto.def("removeRow", 1, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::fromBool(false);
         RowLoc loc{};
         if (!hasArg(args, 0) || !parseRowLocArg(args[0], loc)) return ev::fromBool(false);
@@ -178,7 +178,7 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
     });
 
     proto.def("commit", 2, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::fromBool(false);
         const int64_t tick = hasArg(args, 0) ? i64At(args, 0) : 0;
         std::string tag = (hasArg(args, 1) && ev::isString(args[1])) ? ev::toUtf8(args[1]) : std::string{};
@@ -186,7 +186,7 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
     });
 
     proto.def("commitSnapshot", 2, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::fromBool(false);
         const int64_t tick = hasArg(args, 0) ? i64At(args, 0) : 0;
         std::string tag = (hasArg(args, 1) && ev::isString(args[1])) ? ev::toUtf8(args[1]) : std::string{};
@@ -194,21 +194,21 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
     });
 
     proto.def("snapshotAt", 1, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::null();
         auto snap = h->timeline->snapshotAt(hasArg(args, 0) ? i64At(args, 0) : 0);
         return snap ? wrapSnapshot(std::move(snap)) : ev::null();
     });
 
     proto.def("materializeAt", 1, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::null();
         auto tbl = h->timeline->materializeAt(hasArg(args, 0) ? i64At(args, 0) : 0);
         return tbl ? wrapTable(std::move(tbl)) : ev::null();
     });
 
     proto.def("diff", 2, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::null();
         const int64_t t0 = hasArg(args, 0) ? i64At(args, 0) : 0;
         const int64_t t1 = hasArg(args, 1) ? i64At(args, 1) : 0;
@@ -241,7 +241,7 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
     });
 
     proto.def("save", 1, [](Value thisVal, std::span<const Value> args) -> Value {
-        auto* h = timelineOf(thisVal);
+        auto* h = timelineHandleOf(thisVal);
         if (!h || !h->timeline) return ev::throwTypeError("Timeline.save: invalid receiver");
         if (!hasArg(args, 0) || !ev::isString(args[0])) {
             return ev::throwTypeError("Timeline.save: path must be a string");
@@ -254,6 +254,7 @@ void decorateTimelineProto(ev::ObjectBuilder& proto) {
         }
         return ev::fromBool(true);
     });
+    applyTimelineExtensions(proto);
 }
 
 void decorateGraphProto(ev::ObjectBuilder& proto) {
@@ -577,6 +578,11 @@ bool parseJsWindowSpec(Value specVal, brotable::WindowSpec& out, std::string& er
     Value defVal = ev::getProperty(o.get(), "defaultValue");
     if (!defVal.isUndefined()) out.defaultValue = jsValueToScalar(defVal, ColType::F64, false);
     return true;
+}
+
+std::shared_ptr<TableTimeline> timelineOf(bronze::Value v) {
+    auto* h = timelineHandleOf(v);
+    return h ? h->timeline : nullptr;
 }
 
 void attachTableAdvancedProto(ev::ObjectBuilder& proto) {

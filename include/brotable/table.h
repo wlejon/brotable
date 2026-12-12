@@ -223,4 +223,28 @@ private:
 /// never collide when reusing chunk-level caches in ReactiveQuery.
 uint64_t allocGlobalChunkId() noexcept;
 
+/// Bulk dense/bit-scan columnar packing from a TableSnapshot into row-major float32/int32
+/// buffers (bypassing ScalarValue boxing and per-row chunk lookups).
+/// Returns the number of alive rows packed (<= maxRows).
+size_t packSnapshotColumnsF32(const TableSnapshot& snap,
+                              std::span<const size_t> colIndices,
+                              float* outRowMajor,
+                              size_t maxRows,
+                              float nullFill = 0.0f);
+
+size_t packSnapshotColumnsI32(const TableSnapshot& snap,
+                              std::span<const size_t> colIndices,
+                              int32_t* outRowMajor,
+                              size_t maxRows,
+                              int32_t nullFill = 0);
+
+/// Bulk dense/bit-scan unpacking from a row-major float32 buffer directly into
+/// a mutable Table's alive rows (COW-detaching modified chunks and updating indexes).
+/// `strideFloats == 0` defaults to `colIndices.size()`. Returns alive rows written.
+size_t unpackTableColumnsF32(Table& table,
+                             std::span<const size_t> colIndices,
+                             const float* inRowMajor,
+                             size_t rowCount,
+                             size_t strideFloats = 0);
+
 }  // namespace brotable

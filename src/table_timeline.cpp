@@ -144,6 +144,10 @@ TimelineDiff diffTwoSnapshots(const TableSnapshot& a, const TableSnapshot& b,
     for (size_t ci = 0; ci < nChunks; ++ci) {
         const TableSnapshot::FrozenChunk* fa = ci < a.chunks.size() ? &a.chunks[ci] : nullptr;
         const TableSnapshot::FrozenChunk* fb = ci < b.chunks.size() ? &b.chunks[ci] : nullptr;
+        // O(1) COW fast-skip when both snapshots share the exact same unmodified chunk version.
+        if (fa && fb && fa->chunkId == fb->chunkId && fa->dirtyVersion == fb->dirtyVersion) {
+            continue;
+        }
         const uint32_t maxRows = std::max(fa ? fa->rowCount : 0u, fb ? fb->rowCount : 0u);
         for (uint32_t r = 0; r < maxRows; ++r) {
             const bool aliveA = fa && fa->isAlive(r);

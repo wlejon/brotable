@@ -68,6 +68,7 @@ set(BROTABLE_SOURCES
     src/table_stream.cpp
     src/table_arrow.cpp
     src/table_arrow_ipc.cpp
+    src/table_bulk_pack.cpp
     src/table.cpp
     src/brotable_c.cpp
     src/brotable_c_ext.cpp

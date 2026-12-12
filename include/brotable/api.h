@@ -8,6 +8,7 @@
 #include "embed/embed_object_builder.h"
 
 #include <brotable/table.h>
+#include <brotable/table_timeline.h>
 
 #include <functional>
 #include <memory>
@@ -33,6 +34,7 @@ struct Extension {
     void (*table)(bronze::embed::ObjectBuilder& tablePrototype) = nullptr;
     void (*snapshot)(bronze::embed::ObjectBuilder& snapshotPrototype) = nullptr;
     void (*ns)(bronze::embed::ObjectBuilder& tableNamespace) = nullptr;
+    void (*timeline)(bronze::embed::ObjectBuilder& timelinePrototype) = nullptr;
 };
 /// Adds `ext`; one already added (the same callbacks) is not added twice.
 void addExtension(const Extension& ext);
@@ -44,6 +46,8 @@ std::shared_ptr<Table> tableOf(bronze::Value v);
 std::shared_ptr<const TableSnapshot> snapshotOf(bronze::Value v);
 /// A TableSnapshot's snapshot, or a Table's current one.
 std::shared_ptr<const TableSnapshot> snapshotOrTableOf(bronze::Value v);
+/// The TableTimeline behind a Timeline handle, or null for any other value.
+std::shared_ptr<TableTimeline> timelineOf(bronze::Value v);
 /// A Table / TableSnapshot for the current realm holding `table` / `snapshot`.
 bronze::Value wrapTable(std::shared_ptr<Table> table);
 bronze::Value wrapSnapshot(std::shared_ptr<const TableSnapshot> snapshot);

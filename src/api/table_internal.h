@@ -175,6 +175,7 @@ std::shared_ptr<brokernel::api::GpuBuffer> createDeviceBuffer(size_t bytes, std:
 void applyTableExtensions(ev::ObjectBuilder& proto);
 void applySnapshotExtensions(ev::ObjectBuilder& proto);
 void applyNamespaceExtensions(ev::ObjectBuilder& ns);
+void applyTimelineExtensions(ev::ObjectBuilder& proto);
 
 /// Paths (access.cpp): the host's resolver, the same for a path written
 /// (its directory resolved, the file name kept), and the gate's answer.
